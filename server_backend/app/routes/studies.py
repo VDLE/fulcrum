@@ -5,6 +5,8 @@ import os
 import requests
 from flask import Blueprint, current_app, request, jsonify, Response, send_file
 import json
+import csv
+import io
 from jsonschema import validate, ValidationError
 import pandas as pd
 from app.utility.studies import (
@@ -25,6 +27,8 @@ from flask_security import auth_required
 from flask_login import current_user
 
 
+from app.utility.study_flow import flow_path, read_flow, response_path, validate_flow, write_json
+
 bp = Blueprint("studies", __name__)
 
 
@@ -42,6 +46,16 @@ def create_study():
         if not submission_data:
             return jsonify({"error": "Missing JSON body"}), 400
 
+        flow = None
+        if "studyFlow" in submission_data:
+            try:
+                flow = validate_flow(
+                    submission_data["studyFlow"], len(submission_data.get("tasks", [])),
+                    bool(submission_data.get("consentFile")), len(submission_data.get("factors", [])),
+                )
+            except ValueError as error:
+                return jsonify(error=str(error)), 400
+
         study_id = create_study_data(submission_data, current_user.id, cur)
 
         # Handle files (optional)
@@ -56,6 +70,8 @@ def create_study():
             post_file = submission_data["postSurveyFile"]
             save_study_survey_form(study_id, post_file, cur, base_dir, "post")
 
+        if flow is not None:
+            write_json(flow_path(base_dir, study_id), flow)
         conn.commit()
         return (
             jsonify({"message": "Study created successfully", "study_id": study_id}),
@@ -527,6 +543,16 @@ def overwrite_study():
                 400,
             )
 
+        flow = None
+        if "studyFlow" in submission_data:
+            try:
+                flow = validate_flow(
+                    submission_data["studyFlow"], len(submission_data.get("tasks", [])),
+                    bool(submission_data.get("consentFile")), len(submission_data.get("factors", [])),
+                )
+            except ValueError as error:
+                return jsonify(error=str(error)), 400
+
         # Delete existing tasks/factors
         cur.execute("DELETE FROM task WHERE study_id = %s", (study_id,))
         cur.execute("DELETE FROM factor WHERE study_id = %s", (study_id,))
@@ -585,6 +611,8 @@ def overwrite_study():
             # Attempt to remove existing file
             remove_study_survey_form(study_id, cur, "post")
 
+        if flow is not None:
+            write_json(flow_path(base_dir, study_id), flow)
         conn.commit()
         cur.close()
         return jsonify({"message": "Study overwritten successfully"}), 200
@@ -736,6 +764,10 @@ def copy_study():
             if survey_copy_status == "failure":
                 raise RuntimeError(f"Failed to {survey_type} survey form")
 
+        flow = read_flow(base_dir, study_id)
+        if flow is not None:
+            write_json(flow_path(base_dir, new_study_id), flow)
+
         conn.commit()
         # Return success message
         return (
@@ -768,9 +800,15 @@ def load_study():
 
         study_id = submission_data["studyID"]
 
-        # Call the helper function to get the study data
+        with get_db_connection().cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM study_user_role WHERE study_id = %s AND user_id = %s",
+                (study_id, current_user.id),
+            )
+            if cur.fetchone() is None:
+                return jsonify(error="You do not have access to this study."), 403
         study_data = get_all_study_data_helper(study_id)
-
+        study_data["studyFlow"] = read_flow(current_app.config["RESULTS_BASE_DIR_PATH"], study_id)
         return jsonify(study_data), 200
 
     except Exception as e:
@@ -779,6 +817,96 @@ def load_study():
         error_message = str(e)
 
         return jsonify({"error_type": error_type, "error_message": error_message}), 500
+
+
+@bp.get("/api/studies/<int:study_id>/survey-export/<form_type>")
+@auth_required()
+def export_study_flow_surveys(study_id, form_type):
+    if form_type not in ("ueqs", "ueq", "custom"):
+        return jsonify(error="Unknown survey type."), 400
+    with get_db_connection().cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM study_user_role WHERE study_id = %s AND user_id = %s",
+            (study_id, current_user.id),
+        )
+        if cur.fetchone() is None:
+            return jsonify(error="You do not have access to this study."), 403
+        cur.execute(
+            """
+            SELECT participant_session_id, participant_id
+            FROM participant_session
+            WHERE study_id = %s AND is_valid = 1 AND status = 'complete'
+            ORDER BY participant_session_id
+            """,
+            (study_id,),
+        )
+        sessions = cur.fetchall()
+
+    base_dir = current_app.config["RESULTS_BASE_DIR_PATH"]
+    flow = read_flow(base_dir, study_id) or []
+    factors = []
+    if any("factorIndex" in block for block in flow):
+        with get_db_connection().cursor() as cur:
+            cur.execute(
+                "SELECT factor_name FROM factor WHERE study_id = %s ORDER BY factor_id",
+                (study_id,),
+            )
+            factors = [row[0] for row in cur.fetchall()]
+    blocks = []
+    # The preceding task sets the condition until the next task block.
+    factor = None
+    for block in flow:
+        if block["kind"] == "task":
+            index = block.get("factorIndex")
+            factor = factors[index] if type(index) is int and 0 <= index < len(factors) else None
+        elif block["kind"] == "survey" and block["format"] == form_type:
+            blocks.append((block, factor))
+    responses = []
+    for session_id, participant_id in sessions:
+        for index, (block, factor) in enumerate(blocks, start=1):
+            file = response_path(base_dir, study_id, session_id, block["id"])
+            try:
+                answers = json.loads(file.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                continue
+            responses.append({
+                "participant_id": f"P-{participant_id}" if participant_id is not None else f"S-{session_id}",
+                "condition": f"{index}. {factor or block['title']}",
+                "factor": factor,
+                "survey": block["title"],
+                "session_id": session_id,
+                "answers": answers,
+            })
+    if not responses:
+        return jsonify(error="No responses from completed, valid sessions for this survey type."), 404
+
+    def spreadsheet_text(value):
+        if value and value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
+
+    if form_type == "custom":
+        content = json.dumps(responses, ensure_ascii=False, indent=2)
+        extension, mimetype = "json", "application/json"
+    else:
+        output = io.StringIO(newline="")
+        writer = csv.writer(output)
+        writer.writerow(["participant_id", "condition", "questionnaire", "item_number", "position_1_to_7", "factor", "survey"])
+        questionnaire, count = ("UEQ-S", 8) if form_type == "ueqs" else ("UEQ", 26)
+        seen = set()
+        for response in responses:
+            for number in range(1, count + 1):
+                key = (response["participant_id"], response["condition"], number)
+                if key in seen:
+                    return jsonify(error="A participant has multiple responses for the same survey block."), 409
+                seen.add(key)
+                writer.writerow([*key[:2], questionnaire, number, response["answers"][str(number)], spreadsheet_text(response["factor"]), spreadsheet_text(response["survey"])])
+        content = output.getvalue()
+        extension, mimetype = "csv", "text/csv"
+    response = Response(content, mimetype=mimetype)
+    response.headers["Content-Disposition"] = f'attachment; filename="fulcrum-study-{study_id}-{form_type}.{extension}"'
+    response.cache_control.no_store = True
+    return response
 
 
 # Note, the study still exists in the database but not available to users

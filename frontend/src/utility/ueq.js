@@ -223,3 +223,22 @@ export function scoreScales(instrument, responses) {
   }
   return scores
 }
+
+export function questionnaireForm(type, title) {
+  const instrument = type === 'ueq' ? full : short
+  return {
+    title,
+    description:
+      'For each pair, choose the position that best describes your experience.',
+    elements: instrument.items.map(([left, right], index) => ({
+      type: 'rating',
+      name: String(index + 1),
+      title: `${left} – ${right}`,
+      minRateDescription: left,
+      maxRateDescription: right,
+      rateMin: 1,
+      rateMax: 7,
+      isRequired: true,
+    })),
+  }
+}

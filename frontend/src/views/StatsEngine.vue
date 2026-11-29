@@ -4,6 +4,7 @@ import Papa from 'papaparse'
 import { mean } from 'd3'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from '@/stores/auth'
+import api from '@/axiosInstance'
 import StatsChartBuilder from '@/components/analytics/StatsChartBuilder.vue'
 import { numericCell } from '@/utility/statsChart'
 import StatsSummaryChart from '@/components/analytics/StatsSummaryChart.vue'
@@ -25,7 +26,11 @@ const sources = [
   ['manual', 'Manual entry', 'Enter a single numeric sample.'],
   ['csv', 'Upload CSV', 'Choose a file with column headers.'],
   ['paste', 'Paste a table', 'Paste CSV or spreadsheet cells with headers.'],
-  ['study', 'Use study data', 'Analyze completed trials from a Fulcrum study.'],
+  [
+    'study',
+    'Use study data',
+    'Analyze trials or survey responses from a Fulcrum study.',
+  ],
 ]
 
 const route = useRoute()
@@ -36,6 +41,18 @@ const previewHeading = ref(null)
 const analysisHeading = ref(null)
 const dropActive = ref(false)
 const source = ref(props.studyId ? 'study' : 'manual')
+const requestedStudyKind = ['ueq', 'ueqs'].includes(route.query.dataset)
+  ? route.query.dataset
+  : null
+const studyKind = ref(requestedStudyKind ?? 'trials')
+const surveyKinds = ref(requestedStudyKind ? [requestedStudyKind] : [])
+const studyDataOptions = computed(() => [
+  { title: 'Trial durations', value: 'trials' },
+  ...surveyKinds.value.map(value => ({
+    title: value === 'ueqs' ? 'UEQ-S responses' : 'UEQ responses',
+    value,
+  })),
+])
 const values = ref('')
 const pasted = ref('')
 const draft = shallowRef(null)
@@ -406,6 +423,23 @@ async function previewStudy() {
   error.value = ''
   reading.value = true
   try {
+    if (studyKind.value !== 'trials') {
+      const study = encodeURIComponent(props.studyId)
+      const response = await fetch(
+        `/api/studies/${study}/survey-export/${studyKind.value}`,
+      )
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        throw new Error(
+          data.error || 'Study survey responses could not be loaded.',
+        )
+      }
+      const title = studyDataOptions.value.find(
+        option => option.value === studyKind.value,
+      ).title
+      previewTable(await response.text(), title, ',')
+      return
+    }
     const response = await fetch(
       `/api/analytics/${encodeURIComponent(props.studyId)}/analysis-dataset`,
     )
@@ -430,8 +464,36 @@ async function previewStudy() {
   }
 }
 
-onMounted(() => {
-  if (props.studyId) previewStudy()
+onMounted(async () => {
+  if (!props.studyId) return
+  reading.value = true
+  try {
+    const { data } = await api.post('/load_study', { studyID: props.studyId })
+    surveyKinds.value = [
+      ...new Set(
+        (data.studyFlow || [])
+          .filter(
+            block =>
+              block.kind === 'survey' && ['ueqs', 'ueq'].includes(block.format),
+          )
+          .map(block => block.format),
+      ),
+    ]
+    if (requestedStudyKind && !surveyKinds.value.includes(requestedStudyKind)) {
+      surveyKinds.value.unshift(requestedStudyKind)
+    }
+    studyKind.value = requestedStudyKind ?? surveyKinds.value[0] ?? 'trials'
+  } catch {
+    // The trial endpoint can report permission and loading errors directly.
+  } finally {
+    reading.value = false
+  }
+  if (source.value === 'study') await previewStudy()
+})
+
+watch(studyKind, () => {
+  draft.value = null
+  error.value = ''
 })
 
 async function importTable() {
@@ -547,7 +609,7 @@ function downloadCsv(name, rows) {
 function exportData(table = dataset.value) {
   const name =
     source.value === 'study'
-      ? `fulcrum-study-${props.studyId}-analysis.csv`
+      ? `fulcrum-study-${props.studyId}-${studyKind.value === 'trials' ? 'analysis' : studyKind.value}.csv`
       : 'fulcrum-dataset.csv'
   downloadCsv(name, [table.fields.map(field => field.title), ...table.rows])
 }
@@ -761,15 +823,27 @@ function exportStats() {
         >
       </form>
       <div v-else-if="studyId">
-        <p class="mb-3">
+        <v-select
+          v-if="surveyKinds.length"
+          v-model="studyKind"
+          :items="studyDataOptions"
+          :disabled="reading"
+          label="Study dataset"
+          variant="outlined"
+          density="compact"
+        />
+        <p v-if="studyKind === 'trials'" class="mb-3">
           Preview one row per trial from completed, valid sessions. When trial
           timestamps are missing, duration is estimated from the last recorded
           tracking event.
         </p>
+        <p v-else class="mb-3">
+          Preview questionnaire responses from completed, valid sessions.
+        </p>
         <v-btn color="primary" :loading="reading" @click="previewStudy">{{
           draft ? 'Refresh preview' : 'Preview study data'
         }}</v-btn>
-        <p v-if="reading" role="status" class="mt-2">Loading study trials…</p>
+        <p v-if="reading" role="status" class="mt-2">Loading study data…</p>
       </div>
       <div v-else>
         <p class="mb-3">

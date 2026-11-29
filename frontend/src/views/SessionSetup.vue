@@ -4,6 +4,9 @@
       <h2 class="mb-6">
         {{ isEditMode ? 'Edit Session Setup' : 'New Session Setup' }}
       </h2>
+      <v-alert v-if="saveError" type="error" variant="tonal" class="mb-4">
+        {{ saveError }}
+      </v-alert>
       <v-row class="d-flex align-start" no-gutters>
         <!-- Trial Config Panel -->
         <v-col cols="12" md="5" class="pr-2">
@@ -30,6 +33,7 @@
               <v-btn
                 v-tooltip="'Generate Random Permutation'"
                 icon
+                v-if="!boundPairs.length"
                 @click="getPermutation"
                 color="transparent"
                 class="ml-2"
@@ -76,6 +80,11 @@
 
       <!-- Start of draggable trial cards section -->
       <h3 class="mt-0 mb-2">Pair Tasks & Factors</h3>
+      <p v-if="study?.studyFlow" class="text-body-2 mb-2">
+        The study flow sets the order of tasks and surveys. This list sets the
+        order of repeated trials for each task. Factors assigned in the study
+        flow are filled in automatically.
+      </p>
       <p
         v-if="study && study.studyDesignType == 'Between'"
         class="mb-2"
@@ -110,6 +119,7 @@
                 <v-select
                   v-if="study"
                   v-model="trial.taskID"
+                  @update:model-value="applyTaskBinding(trial, $event)"
                   :items="taskOptions"
                   item-title="name"
                   item-value="id"
@@ -124,6 +134,7 @@
                   v-if="study"
                   v-model="trial.factorID"
                   :items="factorOptions"
+                  :readonly="!!boundFactors.get(trial.taskID)"
                   item-title="name"
                   item-value="id"
                   label="Select Factor"
@@ -206,6 +217,7 @@
 </template>
 
 <script>
+import { boundTrialPairs } from '@/utility/studyFlow'
 import api from '@/axiosInstance'
 import draggable from 'vuedraggable'
 import CoverageHeatmap from '@/components/CoverageHeatmap.vue'
@@ -241,6 +253,7 @@ export default {
       recommendedPermLength: null,
       recommendationReason: null, // Coverage or consistency
       formValidated: false,
+      saveError: '',
       // Used for the trial heatmap
       heatmapMatrix: {},
       heatmapTasks: [],
@@ -251,7 +264,7 @@ export default {
   async mounted() {
     this.studyId = useStudyStore().currentStudyID
     this.participantSessionID = useStudyStore().sessionID
-    console.log('Mounted session id:', this.participantSessionID)
+
     this.isEditMode = !!this.participantSessionID
     await this.getStudyInfo()
     await this.getRecPermLength()
@@ -264,6 +277,21 @@ export default {
   },
 
   computed: {
+    boundPairs() {
+      return boundTrialPairs(this.study)
+    },
+    boundFactors() {
+      return new Map(
+        this.boundPairs.map(({ taskID, factorID }) => [taskID, factorID]),
+      )
+    },
+    defaultBoundPairs() {
+      if (this.study?.studyDesignType !== 'Between') return this.boundPairs
+      return this.boundPairs.filter(
+        pair => pair.factorID === this.boundPairs[0]?.factorID,
+      )
+    },
+
     // Constant check to see if user deviates from recommended perm length
     isRecLength() {
       return this.selectedPermLength != this.recommendedPermLength
@@ -272,7 +300,15 @@ export default {
     isFormIncomplete() {
       return (
         this.trials.length === 0 ||
-        this.trials.some(trial => !trial.taskID || !trial.factorID)
+        this.trials.some(
+          trial =>
+            !trial.taskID ||
+            !trial.factorID ||
+            (this.boundFactors.has(trial.taskID) &&
+              this.boundFactors.get(trial.taskID) !== trial.factorID),
+        ) ||
+        (this.study?.studyDesignType === 'Between' &&
+          new Set(this.trials.map(trial => trial.factorID)).size > 1)
       )
     },
     // Used to update what the heatmap will show as trials are added/removed to the list of draggable trial cards
@@ -296,6 +332,19 @@ export default {
   },
 
   methods: {
+    applyTaskBinding(trial, taskID) {
+      if (!this.boundPairs.length) return
+      trial.factorID = this.boundFactors.get(taskID) ?? null
+      if (this.study.studyDesignType === 'Between' && trial.factorID) {
+        for (const other of this.trials) {
+          if (other !== trial && other.factorID !== trial.factorID) {
+            other.taskID = null
+            other.factorID = null
+          }
+        }
+      }
+    },
+
     // Dynamic confirmation for canceling or saving session setup details
     displayDialog(details) {
       this.dialogDetails = details
@@ -307,10 +356,9 @@ export default {
       const studyStore = useStudyStore()
       studyStore.setDrawerStudyID(this.studyId)
       if (source == 'save') {
-        await this.saveSessionJson()
-        this.$router.push({
-          name: 'UserStudies',
-        })
+        if (await this.saveSessionJson()) {
+          this.$router.push({ name: 'UserStudies' })
+        }
       } else if (source == 'cancel') {
         this.$router.push({
           name: 'UserStudies',
@@ -343,6 +391,14 @@ export default {
 
     // Updating # of trials present to the recommended # from before
     resetCount() {
+      if (this.boundPairs.length) {
+        this.trials = this.defaultBoundPairs.map(pair => ({
+          ...pair,
+          id: Date.now() + Math.random(),
+        }))
+        this.selectedPermLength = this.trials.length
+        return
+      }
       this.selectedPermLength = this.recommendedPermLength
       this.adjustTrialCount()
     },
@@ -385,8 +441,6 @@ export default {
         })
         this.study = response.data
 
-        console.log(this.study)
-
         this.taskOptions = this.study.tasks.map(task => ({
           id: task.taskID,
           name: task.taskName,
@@ -402,6 +456,12 @@ export default {
 
     // Determines what the recommended # of trials should be
     async getRecPermLength() {
+      if (this.study?.studyFlow) {
+        this.recommendedPermLength =
+          this.defaultBoundPairs.length || this.taskOptions.length
+        this.recommendationReason = 'one trial per task in the study flow'
+        return
+      }
       try {
         const path = `/previous_session_length`
         const response = await api.post(path, {
@@ -441,6 +501,8 @@ export default {
           factorID: trial.factorID,
         }))
         this.selectedPermLength = this.trials.length
+      } else if (this.boundPairs.length) {
+        this.resetCount()
       } else {
         // Dynamically render empty trial cards based on length recommendation
         for (let i = 0; i < this.recommendedPermLength; i++) {
@@ -465,15 +527,11 @@ export default {
     // Generates a random set of trials for the user that is unique, "random", & balanced
     async getPermutation() {
       try {
-        console.log('Selected Perm Length:', this.selectedPermLength)
-
         const path = `/get_new_trials_perm`
         const response = await api.post(path, {
           study_id: this.studyId,
           trial_count: this.selectedPermLength,
         })
-
-        console.log('Permutations response:', response.data)
 
         this.trials = response.data.new_perm.map(([taskID, factorID]) => ({
           taskID,
@@ -561,11 +619,10 @@ export default {
           ]),
         ),
       }
-
-      console.log('Formatted session JSON:', this.sessionJson)
     },
 
     async saveSessionJson() {
+      this.saveError = ''
       try {
         if (this.isEditMode) {
           this.createSessionJson() // Formatting the JSON
@@ -575,11 +632,13 @@ export default {
           })
         } else {
           // Reserving the next available participant session id in db ahead of time
-          const sessResponse = await api.post(
-            '/get_next_participant_session_id',
-            { study_id: this.studyId },
-          )
-          this.participantSessionID = sessResponse.data.participant_session_id
+          if (!this.participantSessionID) {
+            const sessResponse = await api.post(
+              '/get_next_participant_session_id',
+              { study_id: this.studyId },
+            )
+            this.participantSessionID = sessResponse.data.participant_session_id
+          }
           this.createSessionJson() // Formatting the JSON now that we have the participant session id
           await api.post('/create_participant_session', {
             study_id: this.studyId,
@@ -590,8 +649,12 @@ export default {
 
         // Clean up session ID after save to avoid issues later
         useStudyStore().clearSessionID()
+        return true
       } catch (err) {
         console.error('Error saving session setup details', err)
+        this.saveError =
+          err.response?.data?.error || 'Could not save this session. Try again.'
+        return false
       }
     },
   },
@@ -600,11 +663,17 @@ export default {
 
 <style scoped>
 .trial-card {
-  transition: transform 0.25s ease box-shadow 0.25s ease;
+  transition:
+    box-shadow 0.25s ease,
+    background-color 0.25s ease;
 }
 .trial-card:hover {
   box-shadow: 0px 4px 12px rgba(0, 0, 0, 0.1);
-  background-color: #f0f0f0;
+  background-color: color-mix(
+    in srgb,
+    rgb(var(--v-theme-surface)) 92%,
+    rgb(var(--v-theme-on-surface))
+  );
 }
 .drag-handle {
   cursor: grab;
@@ -612,8 +681,8 @@ export default {
 .add-trial-btn {
   border-style: dashed !important;
   border-width: 2px !important;
-  border-color: #9e9e9e !important;
-  color: #616161 !important;
+  border-color: rgba(var(--v-theme-on-surface), 0.45) !important;
+  color: rgb(var(--v-theme-on-surface)) !important;
   width: 100%;
   min-height: 50px !important;
   text-transform: none;
