@@ -1,25 +1,14 @@
 <template>
   <v-app>
+    <GlobalTopBar />
+    <GlobalNavBar v-if="showNavBar" />
     <v-main>
-      <GlobalTopBar />
-      <GlobalNavBar v-if="showNavBar" />
       <router-view
-        :key="
-          $route.name === 'StatsEngine'
-            ? `StatsEngine-${$route.query.study ?? ''}`
-            : $route.fullPath
-        "
+        :key="$route.name === 'StatsEngine' ? 'StatsEngine' : $route.fullPath"
       />
     </v-main>
   </v-app>
 </template>
-
-<!-- <style scoped>
-.global-background {
-  background: linear-gradient(to right, #f5f7fa, #c3cfe2);
-  min-height: 100vh;
-}
-</style> -->
 
 <script>
 import { computed } from 'vue'

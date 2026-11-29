@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <!-- Facilitator notice -->
     <v-alert type="info" variant="tonal" prominent class="mb-6">
       <strong> Facilitator Use Only</strong>
@@ -134,7 +134,7 @@
         </template>
       </v-card>
     </v-dialog>
-  </v-main>
+  </div>
 </template>
 
 <script>

@@ -516,9 +516,10 @@ export default {
     openSession(item) {
       const studyStore = useStudyStore()
       studyStore.setSessionID(item.sessionID)
-      studyStore.setDrawerStudyID(item.sessionID)
+      studyStore.setDrawerStudyID(this.studyID)
       this.$router.push({
-        name: 'DataAnalytics',
+        name: 'StatsEngine',
+        query: { study: this.studyID, engine: 'charts', source: 'study' },
       })
     },
 

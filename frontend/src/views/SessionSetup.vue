@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-container class="mt-5 d-flex flex-column align-left">
       <h2 class="mb-6">
         {{ isEditMode ? 'Edit Session Setup' : 'New Session Setup' }}
@@ -213,7 +213,7 @@
         </v-dialog>
       </div>
     </v-container>
-  </v-main>
+  </div>
 </template>
 
 <script>

@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-container class="mt-5">
       <v-row>
         <v-col cols="12">
@@ -263,7 +263,7 @@
         @cancel="confirmLeaveDialog = false"
       />
     </v-container>
-  </v-main>
+  </div>
 </template>
 
 <script>

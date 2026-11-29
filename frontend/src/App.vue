@@ -16,9 +16,5 @@ const routerViewKey = computed(() => {
 </script>
 
 <template>
-  <v-app>
-    <v-main>
-      <RouterView :key="routerViewKey" />
-    </v-main>
-  </v-app>
+  <RouterView :key="routerViewKey" />
 </template>

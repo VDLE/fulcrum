@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-row v-if="!completedSession">
       <v-col cols="12" md="10" offset-md="1">
         <v-progress-linear
@@ -110,7 +110,7 @@
         </v-col>
       </v-row>
     </v-container>
-  </v-main>
+  </div>
   <!-- Exit button -->
   <v-btn
     v-if="!completedSession"

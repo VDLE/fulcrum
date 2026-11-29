@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <div class="chart-container">
       <canvas ref="scatterChart"></canvas>
       <ChartMarkColorEditor ref="colorEditor" />
@@ -10,7 +10,7 @@
         Download Results
       </v-btn>
     </div>
-  </v-main>
+  </div>
 </template>
 
 <script>

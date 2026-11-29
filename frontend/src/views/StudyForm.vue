@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-container class="mt-5">
       <v-row>
         <v-col cols="12" md="10">
@@ -248,7 +248,7 @@
         {{ alertMessage }}
       </v-alert>
     </v-container>
-  </v-main>
+  </div>
 
   <v-snackbar v-model="collapseError" :timeout="2000" color="red">
     {{ collapseErrorMsg }}
