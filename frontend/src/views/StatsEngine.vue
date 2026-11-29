@@ -12,6 +12,7 @@ import {
   dimensionForItem,
   readQuestionnaire,
   responseCell,
+  ueqItemHeaders,
 } from '@/utility/ueq'
 
 const props = defineProps({
@@ -551,6 +552,12 @@ function exportData(table = dataset.value) {
   downloadCsv(name, [table.fields.map(field => field.title), ...table.rows])
 }
 
+function downloadUeqTemplate() {
+  downloadCsv('fulcrum-ueq-template.csv', [
+    ['participant_id', 'condition', ...ueqItemHeaders],
+  ])
+}
+
 function exportStats() {
   const {
     name,
@@ -729,6 +736,15 @@ function exportStats() {
           </p>
         </div>
         <p v-if="reading" role="status" class="mt-2">Reading file…</p>
+        <div class="d-flex flex-wrap align-center ga-3 mt-4">
+          <v-btn variant="outlined" @click="downloadUeqTemplate">
+            Download UEQ CSV template
+          </v-btn>
+          <p class="text-body-2 text-medium-emphasis">
+            Add one row per participant and condition. Reuse participant IDs
+            across conditions for paired comparisons.
+          </p>
+        </div>
       </div>
       <form
         v-else-if="source === 'paste'"

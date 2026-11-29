@@ -70,6 +70,8 @@ const full = {
   reverse: new Set([3, 4, 5, 9, 10, 12, 17, 18, 19, 21, 23, 24, 25]),
 }
 
+export const ueqItemHeaders = full.items.map((_, index) => String(index + 1))
+
 export function dimensionForItem(instrument, item) {
   return Object.keys(instrument.scales).find(scale =>
     instrument.scales[scale].includes(item + 1),
@@ -82,8 +84,7 @@ export function readQuestionnaire(dataset) {
   )
   const long = required.every(key => Object.hasOwn(columns, key))
   const wide =
-    !long &&
-    full.items.every((_, index) => Object.hasOwn(columns, String(index + 1)))
+    !long && ueqItemHeaders.every(header => Object.hasOwn(columns, header))
   if (!long && !wide) return null
 
   const participantId = row => row[columns.participant_id]
