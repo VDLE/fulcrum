@@ -1,14 +1,13 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { deviation, mean } from 'd3'
-import UeqsChart from '@/components/analytics/UeqsChart.vue'
+import UeqChart from '@/components/analytics/UeqChart.vue'
 import {
-  dimensions,
-  items,
-  responseKey,
-  scoreDimension,
+  responseCell,
+  scoreResponse,
+  scoreScales,
   validResponse,
-} from '@/utility/ueqs'
+} from '@/utility/ueq'
 
 const props = defineProps({
   dataset: { type: Object, required: true },
@@ -32,41 +31,70 @@ const visibleIds = computed(() =>
   ids.value.slice(page.value * pageSize, (page.value + 1) * pageSize),
 )
 
+const { instrument } = props.questionnaire
+const { items } = instrument
+const isFull = instrument.name === 'UEQ'
+const scales = Object.keys(instrument.scales)
+const scaleLabels = isFull
+  ? [...scales, 'Pragmatic', 'Hedonic']
+  : ['Overall', 'Pragmatic', 'Hedonic']
+const testScales = isFull ? scaleLabels : scales
+const itemLabels = items.map(([left, right]) => `${left} – ${right}`)
+
+function scaleLabel(scale) {
+  return ['Pragmatic', 'Hedonic'].includes(scale) ? `${scale} quality` : scale
+}
+
 function response(group, id, item) {
-  const { responses, columns } = props.questionnaire
-  const index = responses.get(responseKey(group, id, item))
-  return props.dataset.rows[index]?.[columns.position_1_to_7] ?? ''
+  const [row, column] = responseCell(props.questionnaire, group, id, item)
+  return props.dataset.rows[row]?.[column] ?? ''
 }
 
-function score(group, id, dimension) {
-  return scoreDimension(
-    items.map((_, item) => response(group, id, item)),
-    dimension,
-  )
-}
-
-const invalidCount = computed(
+const scoresByCondition = computed(
   () =>
-    props.dataset.rows.filter(row => {
-      const value = row[props.questionnaire.columns.position_1_to_7]
-      return value !== '' && !validResponse(value)
-    }).length,
+    new Map(
+      [...props.questionnaire.conditions].map(([group, participants]) => [
+        group,
+        new Map(
+          [...participants].map(id => [
+            id,
+            scoreScales(
+              instrument,
+              items.map((_, item) => response(group, id, item)),
+            ),
+          ]),
+        ),
+      ]),
+    ),
 )
+
+const invalidCount = computed(() => {
+  const { columns, wide } = props.questionnaire
+  const indices = wide
+    ? items.map((_, index) => columns[String(index + 1)])
+    : [columns.position_1_to_7]
+  return props.dataset.rows.reduce(
+    (total, row) =>
+      total +
+      indices.filter(index => row[index] !== '' && !validResponse(row[index]))
+        .length,
+    0,
+  )
+})
 
 const pairs = computed(() =>
-  dimensions.map((_, dimension) => {
+  testScales.map(scale => {
     if (!comparison.value || comparison.value === baseline.value) return []
-    return [...props.questionnaire.participants.keys()]
-      .map(id => [
-        score(comparison.value, id, dimension),
-        score(baseline.value, id, dimension),
-      ])
-      .filter(pair => pair.every(value => value !== null))
+    const first = scoresByCondition.value.get(comparison.value)
+    const second = scoresByCondition.value.get(baseline.value)
+    return [...first].flatMap(([id, scores]) => {
+      const other = second.get(id)?.[scale] ?? null
+      return scores[scale] === null || other === null
+        ? []
+        : [[scores[scale], other]]
+    })
   }),
 )
-
-const scaleLabels = ['Overall', 'Pragmatic quality', 'Hedonic quality']
-const itemLabels = items.map(([left, right]) => `${left} – ${right}`)
 
 function chartScore(values, showInterval = false) {
   const count = values.length
@@ -82,26 +110,22 @@ function chartScore(values, showInterval = false) {
 
 const conditionSeries = computed(() =>
   [...new Set([baseline.value, comparison.value].filter(Boolean))].map(
-    group => {
-      const scales = scaleLabels.map(() => [])
-      for (const id of props.questionnaire.conditions.get(group)) {
-        const pragmatic = score(group, id, 0)
-        const hedonic = score(group, id, 1)
-        if (pragmatic !== null && hedonic !== null)
-          scales[0].push((pragmatic + hedonic) / 2)
-        if (pragmatic !== null) scales[1].push(pragmatic)
-        if (hedonic !== null) scales[2].push(hedonic)
-      }
-      return {
-        label: group,
-        scores: scales.map(values => chartScore(values, true)),
-      }
-    },
+    group => ({
+      label: group,
+      scores: scaleLabels.map(scale =>
+        chartScore(
+          [...scoresByCondition.value.get(group).values()]
+            .map(scores => scores[scale])
+            .filter(value => value !== null),
+          true,
+        ),
+      ),
+    }),
   ),
 )
 const showConditionChart = computed(
   () =>
-    baseline.value !== comparison.value &&
+    (conditions.value.length === 1 || baseline.value !== comparison.value) &&
     conditionSeries.value.some(group =>
       group.scores.some(score => score.count),
     ),
@@ -113,9 +137,14 @@ const itemSeries = computed(() => [
     scores: items.map((_, item) =>
       chartScore(
         ids.value
-          .map(id => response(condition.value, id, item))
-          .filter(validResponse)
-          .map(value => Number(value) - 4),
+          .map(id =>
+            scoreResponse(
+              instrument,
+              item,
+              response(condition.value, id, item),
+            ),
+          )
+          .filter(value => value !== null),
       ),
     ),
   },
@@ -173,9 +202,17 @@ async function compare() {
 
 <template>
   <p class="mb-3" id="ueqs-response-help">
-    Enter whole numbers from 1 (left anchor) to 7 (right anchor). Each quality
-    score averages four centered responses on a −3 to +3 scale. Blank or invalid
-    responses leave that quality score unavailable.
+    Enter whole numbers from 1 (left anchor) to 7 (right anchor).
+    <template v-if="isFull">
+      Scores range from −3 to +3 after reverse-scoring positive left anchors.
+      Each scale averages its valid responses. Pragmatic and hedonic quality
+      average their respective scale scores when all contributing scales are
+      available.
+    </template>
+    <template v-else>
+      Each quality score averages four centered responses on a −3 to +3 scale.
+      Blank or invalid responses leave that quality score unavailable.
+    </template>
   </p>
   <v-select
     v-model="condition"
@@ -205,50 +242,32 @@ async function compare() {
       </tr>
     </thead>
     <tbody>
-      <template v-for="(dimension, index) in dimensions" :key="dimension">
-        <tr
-          v-for="([left, right], offset) in items.slice(
-            index * 4,
-            index * 4 + 4,
-          )"
-          :key="left"
-        >
-          <th scope="row">
-            {{ index * 4 + offset + 1 }}. {{ left }} – {{ right }}
-          </th>
-          <td v-for="id in visibleIds" :key="id">
-            <input
-              :key="condition"
-              type="text"
-              inputmode="numeric"
-              class="response-input"
-              :value="response(condition, id, index * 4 + offset)"
-              :aria-label="`${questionnaire.participants.get(id)}, ${condition}, item ${index * 4 + offset + 1}: ${left} to ${right}`"
-              aria-describedby="ueqs-response-help"
-              :aria-invalid="
-                response(condition, id, index * 4 + offset) !== '' &&
-                !validResponse(response(condition, id, index * 4 + offset))
-              "
-              :readonly="pending"
-              @input="
-                emit(
-                  'edit',
-                  condition,
-                  id,
-                  index * 4 + offset,
-                  $event.target.value,
-                )
-              "
-            />
-          </td>
-        </tr>
-        <tr class="font-weight-bold">
-          <th scope="row">{{ dimension }} quality</th>
-          <td v-for="id in visibleIds" :key="id">
-            {{ display(score(condition, id, index)) }}
-          </td>
-        </tr>
-      </template>
+      <tr v-for="([left, right], item) in items" :key="item">
+        <th scope="row">{{ item + 1 }}. {{ left }} – {{ right }}</th>
+        <td v-for="id in visibleIds" :key="id">
+          <input
+            :key="condition"
+            type="text"
+            inputmode="numeric"
+            class="response-input"
+            :value="response(condition, id, item)"
+            :aria-label="`${questionnaire.participants.get(id)}, ${condition}, item ${item + 1}: ${left} to ${right}`"
+            aria-describedby="ueqs-response-help"
+            :aria-invalid="
+              response(condition, id, item) !== '' &&
+              !validResponse(response(condition, id, item))
+            "
+            :readonly="pending"
+            @input="emit('edit', condition, id, item, $event.target.value)"
+          />
+        </td>
+      </tr>
+      <tr v-for="scale in testScales" :key="scale" class="font-weight-bold">
+        <th scope="row">{{ scaleLabel(scale) }}</th>
+        <td v-for="id in visibleIds" :key="id">
+          {{ display(scoresByCondition.get(condition).get(id)[scale]) }}
+        </td>
+      </tr>
     </tbody>
   </v-table>
   <div
@@ -277,8 +296,8 @@ async function compare() {
   >
     <h3 id="ueqs-comparison" class="text-h6 mb-2">Compare conditions</h3>
     <p class="mb-3">
-      Two-sided paired t-tests use participants with complete scores in both
-      conditions for each quality. Differences are comparison minus baseline.
+      Two-sided paired t-tests use participants with a score in both conditions
+      for each scale. Differences are comparison minus baseline.
     </p>
     <div class="d-flex flex-wrap ga-3 mb-3">
       <v-select
@@ -304,8 +323,12 @@ async function compare() {
       Choose two different conditions.
     </p>
     <p v-else class="mb-3" role="status">
-      Complete pairs · Pragmatic {{ pairs[0].length }} · Hedonic
-      {{ pairs[1].length }}. Each test requires at least two complete pairs.
+      Complete pairs ·
+      {{
+        testScales
+          .map((scale, index) => `${scale} ${pairs[index].length}`)
+          .join(' · ')
+      }}. Each test requires at least two complete pairs.
     </p>
     <v-btn
       color="primary"
@@ -341,8 +364,8 @@ async function compare() {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="(result, index) in results" :key="dimensions[index]">
-          <th scope="row">{{ dimensions[index] }}</th>
+        <tr v-for="(result, index) in results" :key="testScales[index]">
+          <th scope="row">{{ scaleLabel(testScales[index]) }}</th>
           <td>{{ pairs[index].length }}</td>
           <template v-if="result">
             <td>{{ display(result.summaries[1].mean) }}</td>
@@ -367,26 +390,27 @@ async function compare() {
         </tr>
       </tbody>
     </v-table>
-    <UeqsChart
-      v-show="showConditionChart"
-      title="Mean scores by condition"
-      description="Means use the available complete scores for each condition and scale. Whiskers show approximate 95% confidence intervals where at least two scores are available."
-      :labels="scaleLabels"
-      :series="conditionSeries"
-      filename="fulcrum-ueqs-condition-comparison.png"
-    />
-    <p v-if="baseline !== comparison && !showConditionChart" class="mt-3">
-      Complete the responses for at least one quality score to show the
-      comparison chart.
-    </p>
   </section>
-  <UeqsChart
+  <UeqChart
+    v-show="showConditionChart"
+    :title="
+      conditions.length > 1 ? 'Mean scores by condition' : 'Mean scale scores'
+    "
+    description="Means use the available participant scores for each condition and scale. Whiskers show approximate 95% confidence intervals where at least two scores are available."
+    :labels="scaleLabels.map(scaleLabel)"
+    :series="conditionSeries"
+    :filename="`fulcrum-${isFull ? 'ueq' : 'ueqs'}-condition-means.png`"
+  />
+  <p v-if="baseline !== comparison && !showConditionChart" class="mt-3">
+    Enter enough responses to score at least one scale and show the chart.
+  </p>
+  <UeqChart
     v-show="itemSeries[0].scores.some(score => score.count)"
     :title="`Mean item scores for ${condition}`"
     description="Means use the valid responses for each item in the condition selected above."
     :labels="itemLabels"
     :series="itemSeries"
-    filename="fulcrum-ueqs-item-means.png"
+    :filename="`fulcrum-${isFull ? 'ueq' : 'ueqs'}-item-means.png`"
     item-chart
   />
 </template>

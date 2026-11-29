@@ -3,11 +3,14 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { extent as valueExtent } from 'd3'
 import { useTheme } from 'vuetify'
 import {
+  paletteColor,
   paletteSize,
   pointColor,
   supportsPointColors,
 } from '@/utility/pointColors'
 import { chartAppearance, downloadChart } from '@/utility/chartAppearance'
+import { chartColorInteraction } from '@/utility/chartMark'
+import ChartMarkColorEditor from './ChartMarkColorEditor.vue'
 import {
   BarController,
   BarElement,
@@ -38,13 +41,43 @@ Chart.register(
 )
 
 const props = defineProps({ model: { type: Object, required: true } })
+const emit = defineEmits(['point-color', 'series-color'])
 const canvas = ref(null)
+const colorEditor = ref(null)
 const theme = useTheme()
 let chart
 
+function editMark({ datasetIndex, index, line }) {
+  const dark = theme.global.current.value.dark
+  const { model } = props
+  if (datasetIndex === 1 || line) {
+    const key = datasetIndex === 1 ? 'regressionColor' : 'lineColor'
+    const fallback =
+      datasetIndex === 1
+        ? dark
+          ? '#ffaa82'
+          : '#ae4a24'
+        : paletteColor(0, dark)
+    colorEditor.value?.open(
+      datasetIndex === 1 ? 'Linear regression' : model.yLabel,
+      model[key] || fallback,
+      color => emit('series-color', { key, color }),
+    )
+    return
+  }
+  const point = model.points[index]
+  if (!point) return
+  const label =
+    model.type === 'scatter' ? `Point ${index + 1}` : String(point.x)
+  colorEditor.value?.open(label, pointColor(model, index, dark), color =>
+    emit('point-color', { index, color }),
+  )
+}
+
 function createChart(target, dark, responsive = true) {
   const appearance = chartAppearance(dark)
-  const lineColor = dark ? '#ffaa82' : '#ae4a24'
+  const lineColor =
+    props.model.regressionColor || (dark ? '#ffaa82' : '#ae4a24')
 
   const {
     type,
@@ -90,7 +123,11 @@ function createChart(target, dark, responsive = true) {
           label: box ? 'Interquartile range' : yLabel,
           data,
           backgroundColor: colors,
-          borderColor: colors,
+          borderColor:
+            type === 'line'
+              ? props.model.lineColor || paletteColor(0, dark)
+              : colors,
+          pointBackgroundColor: colors,
           maxBarThickness: histogram ? undefined : 68,
           categoryPercentage: histogram ? 1 : undefined,
           barPercentage: histogram ? 1 : undefined,
@@ -186,6 +223,7 @@ function createChart(target, dark, responsive = true) {
       },
     },
     plugins: [
+      ...(responsive ? [chartColorInteraction(editMark)] : []),
       appearance.backdrop,
       {
         id: 'statsChartDrawing',
@@ -254,6 +292,7 @@ defineExpose({ download })
 </script>
 
 <template>
+  <p class="text-body-2 mb-2">Click a plotted mark to edit its color.</p>
   <div class="plot">
     <canvas
       ref="canvas"
@@ -261,6 +300,7 @@ defineExpose({ download })
       :aria-label="model.title + '. Values are listed in the chart data table.'"
     />
   </div>
+  <ChartMarkColorEditor ref="colorEditor" />
 </template>
 
 <style scoped>

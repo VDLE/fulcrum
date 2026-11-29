@@ -1,7 +1,8 @@
 <template>
   <v-main>
     <div class="chart-container">
-      <canvas id="scatterChart"></canvas>
+      <canvas ref="scatterChart"></canvas>
+      <ChartMarkColorEditor ref="colorEditor" />
     </div>
     <div class="d-flex flex justify-center mt-4">
       <v-btn color="secondary" class="download-btn" @click="getZip">
@@ -16,6 +17,9 @@
 //
 import api from '@/axiosInstance'
 import Papa from 'papaparse'
+import { markRaw } from 'vue'
+import ChartMarkColorEditor from '@/components/analytics/ChartMarkColorEditor.vue'
+import { chartColorInteraction } from '@/utility/chartMark'
 import {
   Chart,
   ScatterController,
@@ -27,9 +31,11 @@ import {
 } from 'chart.js'
 
 export default {
+  components: { ChartMarkColorEditor },
   data() {
     return {
       sessionID: null,
+      chart: null,
     }
   },
 
@@ -86,6 +92,26 @@ export default {
       const config = {
         type: 'scatter',
         data: data,
+        plugins: [
+          chartColorInteraction(({ datasetIndex, index }) => {
+            const dataset = datasets[datasetIndex]
+            const current = Array.isArray(dataset.backgroundColor)
+              ? dataset.backgroundColor[index]
+              : dataset.backgroundColor
+            this.$refs.colorEditor.open(
+              `${dataset.label} · Point ${index + 1}`,
+              current,
+              color => {
+                const palette = Array.isArray(dataset.backgroundColor)
+                  ? [...dataset.backgroundColor]
+                  : dataset.data.map(() => dataset.backgroundColor)
+                palette[index] = color
+                dataset.backgroundColor = palette
+                this.chart.update('none')
+              },
+            )
+          }),
+        ],
         options: {
           responsive: true,
           maintainAspectRation: true,
@@ -149,8 +175,8 @@ export default {
       }
 
       //render chart
-      const ctx = document.getElementById('scatterChart').getContext('2d')
-      new Chart(ctx, config)
+      if (this.$refs.scatterChart)
+        this.chart = markRaw(new Chart(this.$refs.scatterChart, config))
     }
 
     //special tooltip formatting for mouse stuff
@@ -229,6 +255,10 @@ export default {
     }
 
     main()
+  },
+
+  beforeUnmount() {
+    this.chart?.destroy()
   },
 
   // methods: {

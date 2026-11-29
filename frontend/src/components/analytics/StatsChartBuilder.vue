@@ -95,8 +95,11 @@ const tableColumns = computed(() =>
     ? [...columns.value, { key: 'color', title: 'Color', sortable: false }]
     : columns.value,
 )
-const canResetColors = computed(() =>
-  chart.value?.points.some(point => point.color),
+const canResetColors = computed(
+  () =>
+    chart.value?.lineColor ||
+    chart.value?.regressionColor ||
+    chart.value?.points.some(point => point.color),
 )
 const swatch = point =>
   pointColor(chart.value, point.colorIndex, theme.global.current.value.dark)
@@ -114,6 +117,8 @@ function editPointColor(point, color) {
 function resetColors() {
   chart.value = {
     ...chart.value,
+    lineColor: undefined,
+    regressionColor: undefined,
     points: chart.value.points.map(point => ({ ...point, color: undefined })),
   }
 }
@@ -125,6 +130,10 @@ function applyPointColors(model) {
     current?.type === model.type &&
     current.settings.x === model.settings.x &&
     current.settings.y === model.settings.y
+  if (keepColors) {
+    model.lineColor = current.lineColor
+    model.regressionColor = current.regressionColor
+  }
   model.points = model.points.map((point, index) => ({
     ...point,
     colorIndex: index,
@@ -433,7 +442,12 @@ defineExpose({ useSelection, focusConfiguration })
       <p v-if="changed" role="status" class="text-body-2 mt-2">
         Generate the chart to apply your current settings.
       </p>
-      <StatsChartCanvas ref="plot" :model="chart" />
+      <StatsChartCanvas
+        ref="plot"
+        :model="chart"
+        @point-color="editPointColor(chart.points[$event.index], $event.color)"
+        @series-color="chart = { ...chart, [$event.key]: $event.color }"
+      />
       <section
         v-if="chart.regression"
         class="mt-3 mb-5"

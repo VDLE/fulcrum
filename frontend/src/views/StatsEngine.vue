@@ -7,8 +7,12 @@ import { auth } from '@/stores/auth'
 import StatsChartBuilder from '@/components/analytics/StatsChartBuilder.vue'
 import { numericCell } from '@/utility/statsChart'
 import StatsSummaryChart from '@/components/analytics/StatsSummaryChart.vue'
-import UeqsAnalysis from '@/components/analytics/UeqsAnalysis.vue'
-import { dimensions, items, readUeqs, responseKey } from '@/utility/ueqs'
+import UeqAnalysis from '@/components/analytics/UeqAnalysis.vue'
+import {
+  dimensionForItem,
+  readQuestionnaire,
+  responseCell,
+} from '@/utility/ueq'
 
 const props = defineProps({
   studyId: { type: [Number, String], default: null },
@@ -35,13 +39,20 @@ const values = ref('')
 const pasted = ref('')
 const draft = shallowRef(null)
 const dataset = shallowRef(null)
-const questionnaire = computed(() => {
+function readQuestionnaireTable(table) {
   try {
-    return { data: dataset.value ? readUeqs(dataset.value) : null }
+    return { data: table ? readQuestionnaire(table) : null }
   } catch (err) {
     return { error: err.message }
   }
-})
+}
+const questionnaire = computed(() => readQuestionnaireTable(dataset.value))
+const draftQuestionnaire = computed(() => readQuestionnaireTable(draft.value))
+const canImport = computed(
+  () =>
+    draftQuestionnaire.value.data ||
+    draft.value?.fields.some(field => field.numeric),
+)
 const outcome = ref(null)
 const group = ref(null)
 const test = ref(null)
@@ -274,8 +285,9 @@ function prepare(name, headers, rows) {
 
 function editResponse(condition, id, item, raw) {
   const table = dataset.value
-  const { columns, participants, responses } = questionnaire.value.data
-  const index = responses.get(responseKey(condition, id, item))
+  const model = questionnaire.value.data
+  const { columns, participants, instrument } = model
+  const [index, responseColumn] = responseCell(model, condition, id, item)
   const rows = [...table.rows]
   if (index === undefined) {
     if (raw === '') return
@@ -284,19 +296,20 @@ function editResponse(condition, id, item, raw) {
       participant_id: id,
       condition,
       item_number: String(item + 1),
-      dimension: dimensions[Math.floor(item / 4)],
-      left_anchor: items[item][0],
-      right_anchor: items[item][1],
+      dimension: dimensionForItem(instrument, item),
+      left_anchor: instrument.items[item][0],
+      right_anchor: instrument.items[item][1],
       label: participants.get(id),
+      questionnaire: instrument.name,
     }
     for (const [key, value] of Object.entries(fields)) {
       if (Object.hasOwn(columns, key)) row[columns[key]] = value
     }
-    row[columns.position_1_to_7] = raw
+    row[responseColumn] = raw
     rows.push(row)
   } else {
     rows[index] = [...rows[index]]
-    rows[index][columns.position_1_to_7] = raw
+    rows[index][responseColumn] = raw
   }
   dataset.value = {
     ...table,
@@ -776,6 +789,11 @@ function exportStats() {
       <p class="text-medium-emphasis mb-3">
         Showing up to 5 of {{ draft.rows.length }} rows.
       </p>
+      <p v-if="draftQuestionnaire.data" class="mb-3">
+        {{ draftQuestionnaire.data.instrument.name }} detected ·
+        {{ draftQuestionnaire.data.participants.size }} participants ·
+        {{ draftQuestionnaire.data.conditions.size }} conditions
+      </p>
       <v-table density="compact">
         <thead>
           <tr>
@@ -793,18 +811,13 @@ function exportStats() {
           </tr>
         </tbody>
       </v-table>
-      <v-alert
-        v-if="!draft.fields.some(field => field.numeric)"
-        type="warning"
-        variant="tonal"
-        class="mt-3"
-      >
+      <v-alert v-if="!canImport" type="warning" variant="tonal" class="mt-3">
         Add a column with numeric values before importing.
       </v-alert>
       <v-btn
         class="mt-4"
         color="primary"
-        :disabled="reading || !draft.fields.some(field => field.numeric)"
+        :disabled="reading || !canImport"
         @click="importTable"
       >
         Import dataset
@@ -844,7 +857,7 @@ function exportStats() {
       variant="tonal"
       class="mt-5"
     >
-      UEQ-S review is unavailable. {{ questionnaire.error }}
+      Questionnaire review is unavailable. {{ questionnaire.error }}
     </v-alert>
     <v-card
       v-if="questionnaire.data"
@@ -853,9 +866,9 @@ function exportStats() {
       class="pa-5 mt-5"
     >
       <h2 ref="analysisHeading" tabindex="-1" class="text-h6 mb-3">
-        UEQ-S responses
+        {{ questionnaire.data.instrument.name }} responses
       </h2>
-      <UeqsAnalysis
+      <UeqAnalysis
         :dataset="dataset"
         :questionnaire="questionnaire.data"
         @edit="editResponse"

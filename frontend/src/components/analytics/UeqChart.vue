@@ -14,6 +14,8 @@ import {
   Tooltip,
 } from 'chart.js'
 import { chartAppearance, downloadChart } from '@/utility/chartAppearance'
+import { chartColorInteraction } from '@/utility/chartMark'
+import ChartMarkColorEditor from './ChartMarkColorEditor.vue'
 import { paletteColor } from '@/utility/pointColors'
 import ChartColorPicker from './ChartColorPicker.vue'
 import ChartTypeSelect from './ChartTypeSelect.vue'
@@ -44,9 +46,13 @@ const types = {
   horizontal: 'Horizontal bar chart',
   line: 'Line chart',
 }
-const type = ref(props.itemChart ? 'horizontal' : 'bar')
+const type = ref(
+  props.itemChart || props.labels.length > 5 ? 'horizontal' : 'bar',
+)
 const horizontal = computed(() => type.value === 'horizontal')
 const canvas = ref(null)
+const colorEditor = ref(null)
+const lineColor = ref(null)
 const theme = useTheme()
 const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
 const colorEditing = ref(false)
@@ -54,7 +60,9 @@ const colors = ref(new Map())
 const colorKeys = computed(() =>
   props.itemChart ? props.labels : props.series.map(group => group.label),
 )
-const canResetColors = computed(() => colors.value.size > 0)
+const canResetColors = computed(
+  () => colors.value.size > 0 || lineColor.value !== null,
+)
 const columns = computed(() => [
   { key: 'label', title: props.itemChart ? 'Item' : 'Condition' },
   ...(props.itemChart ? ['Mean score'] : props.labels).map((title, index) => ({
@@ -100,6 +108,31 @@ function changeColor(label, color) {
   if (/^#[\da-f]{6}$/i.test(color)) colors.value.set(label, color)
 }
 
+function editMark({ datasetIndex, index, line }) {
+  const dark = theme.global.current.value.dark
+  if (props.itemChart && line) {
+    colorEditor.value?.open(
+      props.series[0].label,
+      lineColor.value || chartAppearance(dark).text,
+      color => {
+        lineColor.value = color
+      },
+    )
+    return
+  }
+  const colorIndex = props.itemChart ? index : datasetIndex
+  const label = colorKeys.value[colorIndex]
+  if (label === undefined) return
+  colorEditor.value?.open(label, swatch(colorIndex, dark), color =>
+    changeColor(label, color),
+  )
+}
+
+function resetColors() {
+  colors.value.clear()
+  lineColor.value = null
+}
+
 function drawIntervals(chart) {
   const { ctx, data, scales } = chart
   const horizontal = chart.options.indexAxis === 'y'
@@ -141,7 +174,11 @@ function createChart(target, dark, responsive = true) {
   )
   const categoryAxis = {
     ...appearance.axis,
-    ticks: { ...appearance.axis.ticks, autoSkip: false, maxRotation: 0 },
+    ticks: {
+      ...appearance.axis.ticks,
+      autoSkip: !isHorizontal && props.labels.length > 8,
+      maxRotation: 0,
+    },
   }
   const scoreAxis = {
     ...appearance.axis,
@@ -178,7 +215,9 @@ function createChart(target, dark, responsive = true) {
         backgroundColor: props.itemChart
           ? colorKeys.value.map((_, index) => swatch(index, dark))
           : swatch(index, dark),
-        borderColor: props.itemChart ? appearance.text : swatch(index, dark),
+        borderColor: props.itemChart
+          ? lineColor.value || appearance.text
+          : swatch(index, dark),
         pointBackgroundColor: props.itemChart
           ? colorKeys.value.map((_, index) => swatch(index, dark))
           : swatch(index, dark),
@@ -216,12 +255,13 @@ function createChart(target, dark, responsive = true) {
         },
       },
     },
-    plugins: props.itemChart
-      ? [appearance.backdrop]
-      : [
-          appearance.backdrop,
-          { id: 'ueqsIntervals', afterDatasetsDraw: drawIntervals },
-        ],
+    plugins: [
+      appearance.backdrop,
+      ...(responsive ? [chartColorInteraction(editMark)] : []),
+      ...(props.itemChart
+        ? []
+        : [{ id: 'ueqIntervals', afterDatasetsDraw: drawIntervals }]),
+    ],
   })
 }
 
@@ -232,7 +272,13 @@ function render() {
 
 onMounted(render)
 watch(
-  [() => props.series, () => theme.global.current.value.dark, type, colors],
+  [
+    () => props.series,
+    () => theme.global.current.value.dark,
+    type,
+    colors,
+    lineColor,
+  ],
   render,
   { deep: true },
 )
@@ -254,13 +300,22 @@ function download() {
       <h4 class="text-subtitle-1 font-weight-medium mr-auto">{{ title }}</h4>
       <v-btn variant="outlined" @click="download">Download chart PNG</v-btn>
     </div>
-    <p class="text-body-2 mb-2">{{ description }}</p>
+    <p class="text-body-2 mb-2">
+      {{ description }} Click a plotted bar, point, or line to edit its color.
+    </p>
     <ChartTypeSelect v-model="type" :types="types" class="chart-type mb-2" />
-    <div :class="['chart-frame', { 'chart-frame--items': itemChart }]">
+    <div
+      class="chart-frame"
+      :style="{
+        height: horizontal
+          ? `${Math.max(19, labels.length * 3.25 + 3)}rem`
+          : undefined,
+      }"
+    >
       <canvas
         ref="canvas"
         role="img"
-        :aria-label="`${title}. Exact values follow in the chart data.`"
+        :aria-label="`${title}. Click a plotted mark to edit its color. Exact values and color controls follow in the chart data.`"
       />
     </div>
     <div class="d-flex flex-wrap align-center ga-2 my-2">
@@ -276,7 +331,7 @@ function download() {
       <v-btn
         v-if="colorEditing && canResetColors"
         variant="text"
-        @click="colors.clear()"
+        @click="resetColors"
       >
         Reset colors
       </v-btn>
@@ -285,6 +340,7 @@ function download() {
       :headers="columns"
       :items="rows"
       item-value="label"
+      :items-per-page="-1"
       density="compact"
       hide-default-footer
     >
@@ -296,6 +352,7 @@ function download() {
         />
       </template>
     </v-data-table>
+    <ChartMarkColorEditor ref="colorEditor" />
   </div>
 </template>
 
@@ -303,10 +360,6 @@ function download() {
 .chart-frame {
   position: relative;
   height: 19rem;
-}
-
-.chart-frame--items {
-  height: 27rem;
 }
 
 .chart-type {

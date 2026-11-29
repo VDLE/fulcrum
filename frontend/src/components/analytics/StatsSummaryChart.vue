@@ -1,6 +1,8 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useTheme } from 'vuetify'
+import ChartMarkColorEditor from './ChartMarkColorEditor.vue'
+import { chartColorInteraction } from '@/utility/chartMark'
 import { chartAppearance, downloadChart } from '@/utility/chartAppearance'
 import {
   BarController,
@@ -18,8 +20,26 @@ const props = defineProps({
 })
 
 const canvas = ref(null)
+const colorEditor = ref(null)
+const colors = new Map()
 const theme = useTheme()
 let chart
+
+function groupColor(label, dark) {
+  return colors.get(label) || (dark ? '#71b7ee' : '#23628c')
+}
+
+function editMark({ index }) {
+  const label = props.result.labels[index]
+  colorEditor.value?.open(
+    label,
+    groupColor(label, theme.global.current.value.dark),
+    color => {
+      colors.set(label, color)
+      render()
+    },
+  )
+}
 
 function createChart(target, dark, responsive = true) {
   const appearance = chartAppearance(dark)
@@ -32,7 +52,7 @@ function createChart(target, dark, responsive = true) {
         {
           label: `Mean ${outcome}`,
           data: summaries.map(summary => summary.mean),
-          backgroundColor: dark ? '#71b7ee' : '#23628c',
+          backgroundColor: labels.map(label => groupColor(label, dark)),
         },
       ],
     },
@@ -65,7 +85,10 @@ function createChart(target, dark, responsive = true) {
         },
       },
     },
-    plugins: [appearance.backdrop],
+    plugins: [
+      appearance.backdrop,
+      ...(responsive ? [chartColorInteraction(editMark)] : []),
+    ],
   })
 }
 
@@ -75,7 +98,7 @@ function render() {
 }
 
 onMounted(render)
-watch(() => theme.global.current.value.dark, render)
+watch([() => props.result, () => theme.global.current.value.dark], render)
 onBeforeUnmount(() => chart?.destroy())
 
 function download() {
@@ -94,6 +117,7 @@ function download() {
       <h3 class="text-h6 mr-auto">Group means</h3>
       <v-btn variant="outlined" @click="download">Download chart PNG</v-btn>
     </div>
+    <p class="text-body-2 mb-2">Click a bar to edit its color.</p>
     <div class="chart-frame">
       <canvas
         ref="canvas"
@@ -101,6 +125,7 @@ function download() {
         :aria-label="`Mean ${result.outcome} by ${result.grouping}. Values are listed in the statistics table.`"
       />
     </div>
+    <ChartMarkColorEditor ref="colorEditor" />
   </v-card>
 </template>
 

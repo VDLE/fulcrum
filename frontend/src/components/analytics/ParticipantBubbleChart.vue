@@ -64,12 +64,15 @@
 
     <!-- Chart container -->
     <canvas v-else ref="bubbleCanvas" class="bubble-chart"></canvas>
+    <ChartMarkColorEditor ref="colorEditor" />
   </div>
 </template>
 
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import Chart from 'chart.js/auto'
+import ChartMarkColorEditor from './ChartMarkColorEditor.vue'
+import { chartColorInteraction } from '@/utility/chartMark'
 import { useAnalyticsStore } from '@/stores/analyticsStore'
 
 const props = defineProps({
@@ -407,6 +410,7 @@ function initChart() {
 
   // Get colors based on metrics
   const chartColors = getChartColors()
+  const colorKey = point => JSON.stringify([props.studyId, point.participantId])
 
   // Create new chart
   bubbleChart = new Chart(ctx, {
@@ -416,12 +420,30 @@ function initChart() {
         {
           label: 'Participants',
           data: bubbleData,
-          backgroundColor: chartColors.backgroundColor,
-          borderColor: chartColors.borderColor,
+          backgroundColor: bubbleData.map(
+            point => colors.get(colorKey(point)) || chartColors.backgroundColor,
+          ),
+          borderColor: bubbleData.map(
+            point => colors.get(colorKey(point)) || chartColors.borderColor,
+          ),
           borderWidth: 1,
         },
       ],
     },
+    plugins: [
+      chartColorInteraction(({ index }) => {
+        const point = bubbleData[index]
+        const key = colorKey(point)
+        colorEditor.value?.open(
+          `Participant ${point.sequentialNumber || point.participantId}`,
+          colors.get(key) || chartColors.backgroundColor,
+          color => {
+            colors.set(key, color)
+            initChart()
+          },
+        )
+      }),
+    ],
     options: {
       responsive: true,
       maintainAspectRatio: false,
@@ -478,6 +500,10 @@ function initChart() {
     },
   })
 }
+
+const colorEditor = ref(null)
+const colors = new Map()
+onBeforeUnmount(() => bubbleChart?.destroy())
 
 // Initialize and update chart
 onMounted(() => {

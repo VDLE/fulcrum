@@ -61,18 +61,26 @@
         </div>
 
         <!-- D3 chart container -->
-        <div v-else ref="chartContainer" class="chart-content"></div>
+        <ChartSvgColorEditor
+          v-else
+          marks=".line-path, .data-point"
+          :scope="JSON.stringify([studyId, selectedView, selectedMetric])"
+        >
+          <div ref="chartContainer" class="chart-content"></div>
+        </ChartSvgColorEditor>
       </div>
     </v-card-text>
   </v-card>
 </template>
 
 <script>
+import ChartSvgColorEditor from '@/components/analytics/ChartSvgColorEditor.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import ChartRenderer from './ChartRenderer'
 import DataProcessor from './DataProcessor'
 
 export default {
+  components: { ChartSvgColorEditor },
   name: 'LearningCurveChart',
   props: {
     studyId: {
