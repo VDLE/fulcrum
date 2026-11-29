@@ -18,12 +18,14 @@ const darkPalette = [
 export const supportsPointColors = type =>
   ['bar', 'box', 'scatter'].includes(type)
 
-export function pointColor(model, index, dark) {
+export function paletteColor(index, dark) {
   const palette = dark ? darkPalette : lightPalette
+  return palette[index % palette.length]
+}
+
+export function pointColor(model, index, dark) {
   const category = model.type === 'bar' || model.type === 'box'
-  return (
-    model.points[index]?.color || palette[category ? index % palette.length : 0]
-  )
+  return model.points[index]?.color || paletteColor(category ? index : 0, dark)
 }
 
 export const paletteSize = lightPalette.length

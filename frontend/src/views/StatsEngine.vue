@@ -7,6 +7,8 @@ import { auth } from '@/stores/auth'
 import StatsChartBuilder from '@/components/analytics/StatsChartBuilder.vue'
 import { numericCell } from '@/utility/statsChart'
 import StatsSummaryChart from '@/components/analytics/StatsSummaryChart.vue'
+import UeqsAnalysis from '@/components/analytics/UeqsAnalysis.vue'
+import { dimensions, items, readUeqs, responseKey } from '@/utility/ueqs'
 
 const props = defineProps({
   studyId: { type: [Number, String], default: null },
@@ -33,6 +35,13 @@ const values = ref('')
 const pasted = ref('')
 const draft = shallowRef(null)
 const dataset = shallowRef(null)
+const questionnaire = computed(() => {
+  try {
+    return { data: dataset.value ? readUeqs(dataset.value) : null }
+  } catch (err) {
+    return { error: err.message }
+  }
+})
 const outcome = ref(null)
 const group = ref(null)
 const test = ref(null)
@@ -238,11 +247,8 @@ function chooseSource(next) {
   source.value = next
 }
 
-function prepare(name, headers, rows) {
-  if (!rows.length)
-    throw new Error('Include at least one data row below the headers.')
-  if (rows.length > MAX_ROWS) throw new Error('Use at most 50,000 data rows.')
-  const fields = headers.map((title, index) => {
+function tableFields(headers, rows) {
+  return headers.map((title, index) => {
     let numeric = 0
     let missing = 0
     for (const row of rows) {
@@ -257,7 +263,49 @@ function prepare(name, headers, rows) {
           : 'Mixed'
     return { title, index, numeric: numeric > 0, type, missing }
   })
-  draft.value = { name, fields, rows }
+}
+
+function prepare(name, headers, rows) {
+  if (!rows.length)
+    throw new Error('Include at least one data row below the headers.')
+  if (rows.length > MAX_ROWS) throw new Error('Use at most 50,000 data rows.')
+  draft.value = { name, fields: tableFields(headers, rows), rows }
+}
+
+function editResponse(condition, id, item, raw) {
+  const table = dataset.value
+  const { columns, participants, responses } = questionnaire.value.data
+  const index = responses.get(responseKey(condition, id, item))
+  const rows = [...table.rows]
+  if (index === undefined) {
+    if (raw === '') return
+    const row = Array(table.fields.length).fill('')
+    const fields = {
+      participant_id: id,
+      condition,
+      item_number: String(item + 1),
+      dimension: dimensions[Math.floor(item / 4)],
+      left_anchor: items[item][0],
+      right_anchor: items[item][1],
+      label: participants.get(id),
+    }
+    for (const [key, value] of Object.entries(fields)) {
+      if (Object.hasOwn(columns, key)) row[columns[key]] = value
+    }
+    row[columns.position_1_to_7] = raw
+    rows.push(row)
+  } else {
+    rows[index] = [...rows[index]]
+    rows[index][columns.position_1_to_7] = raw
+  }
+  dataset.value = {
+    ...table,
+    rows,
+    fields: tableFields(
+      table.fields.map(field => field.title),
+      rows,
+    ),
+  }
 }
 
 function previewTable(raw, name, delimiter) {
@@ -790,8 +838,32 @@ function exportStats() {
       Enter a sample of finite numbers to configure a chart.
     </p>
 
+    <v-alert
+      v-if="workspace === 'stats' && questionnaire.error"
+      type="warning"
+      variant="tonal"
+      class="mt-5"
+    >
+      UEQ-S review is unavailable. {{ questionnaire.error }}
+    </v-alert>
     <v-card
-      v-if="dataset && workspace === 'stats'"
+      v-if="questionnaire.data"
+      v-show="workspace === 'stats'"
+      variant="outlined"
+      class="pa-5 mt-5"
+    >
+      <h2 ref="analysisHeading" tabindex="-1" class="text-h6 mb-3">
+        UEQ-S responses
+      </h2>
+      <UeqsAnalysis
+        :dataset="dataset"
+        :questionnaire="questionnaire.data"
+        @edit="editResponse"
+      />
+    </v-card>
+
+    <v-card
+      v-if="dataset && workspace === 'stats' && !questionnaire.data"
       variant="outlined"
       class="pa-5 mt-5"
     >

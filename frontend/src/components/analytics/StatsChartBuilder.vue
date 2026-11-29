@@ -8,6 +8,8 @@ import {
   watch,
 } from 'vue'
 import { useTheme } from 'vuetify'
+import ChartColorPicker from './ChartColorPicker.vue'
+import ChartTypeSelect from './ChartTypeSelect.vue'
 import { pointColor, supportsPointColors } from '@/utility/pointColors'
 import StatsChartCanvas from './StatsChartCanvas.vue'
 import { aggregations, buildChart, chartTypes } from '@/utility/statsChart'
@@ -99,8 +101,7 @@ const canResetColors = computed(() =>
 const swatch = point =>
   pointColor(chart.value, point.colorIndex, theme.global.current.value.dark)
 
-function editPointColor(point, event) {
-  const color = event.target.value
+function editPointColor(point, color) {
   if (!/^#[\da-f]{6}$/i.test(color)) return
   chart.value = {
     ...chart.value,
@@ -286,18 +287,7 @@ defineExpose({ useSelection, focusConfiguration })
       <form @submit.prevent="apply()">
         <div class="config-grid">
           <fieldset class="controls" :disabled="fitting">
-            <label>
-              Chart type
-              <select v-model="settings.type">
-                <option
-                  v-for="(label, type) in chartTypes"
-                  :key="type"
-                  :value="type"
-                >
-                  {{ label }}
-                </option>
-              </select>
-            </label>
+            <ChartTypeSelect v-model="settings.type" :types="chartTypes" />
             <div class="axis-grid">
               <label v-if="settings.type !== 'histogram'">
                 X field
@@ -513,11 +503,9 @@ defineExpose({ useSelection, focusConfiguration })
         density="compact"
       >
         <template #[`item.color`]="{ item }">
-          <input
-            class="color-picker"
-            type="color"
-            :value="swatch(item)"
-            :aria-label="
+          <ChartColorPicker
+            :color="swatch(item)"
+            :label="
               chart.type === 'scatter'
                 ? `Color for point ${item.colorIndex + 1}`
                 : `Color for ${item.x}`
@@ -534,12 +522,6 @@ defineExpose({ useSelection, focusConfiguration })
 </template>
 
 <style scoped>
-.color-picker {
-  display: block;
-  width: 2.5rem;
-  height: 2rem;
-  cursor: pointer;
-}
 .config-grid,
 .axis-grid {
   display: grid;
