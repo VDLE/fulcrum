@@ -40,7 +40,10 @@ Chart.register(
   Tooltip,
 )
 
-const props = defineProps({ model: { type: Object, required: true } })
+const props = defineProps({
+  model: { type: Object, required: true },
+  editable: { type: Boolean, default: true },
+})
 const emit = defineEmits(['point-color', 'series-color'])
 const canvas = ref(null)
 const colorEditor = ref(null)
@@ -211,8 +214,9 @@ function createChart(target, dark, responsive = true) {
                     `Rows: ${point.count}`,
                   ]
                 : [
+                    ...(point.label ? [point.label] : []),
                     `${yLabel}: ${formattedValue}`,
-                    `Rows: ${point.count}`,
+                    ...(point.count == null ? [] : [`Rows: ${point.count}`]),
                     ...(errorBars
                       ? [`Sample SD: ${point.std ?? 'Unavailable'}`]
                       : []),
@@ -223,7 +227,9 @@ function createChart(target, dark, responsive = true) {
       },
     },
     plugins: [
-      ...(responsive ? [chartColorInteraction(editMark)] : []),
+      ...(responsive && props.editable
+        ? [chartColorInteraction(editMark)]
+        : []),
       appearance.backdrop,
       {
         id: 'statsChartDrawing',
@@ -292,15 +298,21 @@ defineExpose({ download })
 </script>
 
 <template>
-  <p class="text-body-2 mb-2">Click a plotted mark to edit its color.</p>
+  <p v-if="editable" class="text-body-2 mb-2">
+    Click a plotted mark to edit its color.
+  </p>
   <div class="plot">
     <canvas
       ref="canvas"
       role="img"
-      :aria-label="model.title + '. Values are listed in the chart data table.'"
+      :aria-label="
+        editable
+          ? model.title + '. Values are listed in the chart data table.'
+          : model.title + '. ' + model.yLabel + ' by ' + model.xLabel
+      "
     />
   </div>
-  <ChartMarkColorEditor ref="colorEditor" />
+  <ChartMarkColorEditor v-if="editable" ref="colorEditor" />
 </template>
 
 <style scoped>

@@ -64,7 +64,7 @@
 </template>
 
 <script>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useAnalyticsStore } from '@/stores/analyticsStore'
 
 export default {
@@ -72,8 +72,9 @@ export default {
   props: {
     studyId: {
       type: [Number, String],
-      required: true,
+      default: null,
     },
+    localMetrics: { type: Array, default: null },
     selectedParticipantIds: {
       type: Array,
       default: () => [],
@@ -104,7 +105,7 @@ export default {
     watch(
       () => props.studyId,
       newId => {
-        if (newId) {
+        if (newId && !props.localMetrics) {
           loadData(newId)
         }
       },
@@ -113,6 +114,7 @@ export default {
 
     // Get metrics from store
     const metrics = computed(() => {
+      if (props.localMetrics) return props.localMetrics
       const summaryData = analyticsStore.getSummaryMetrics
 
       // If no participant filtering is applied, return the original metrics
@@ -250,6 +252,10 @@ export default {
     // Format the value based on metric title
     const formatValue = (value, title) => {
       if (value === undefined || value === null) return '–'
+      if (props.localMetrics && title === 'Avg Completion Time')
+        return `${value.toFixed(1)} sec`
+      if (props.localMetrics && title === 'P-Value')
+        return Number(value.toPrecision(4)).toString()
       console.log(`Formatting value for ${title}:`, value, typeof value)
 
       // Handle 'Avg Completion Time' specially

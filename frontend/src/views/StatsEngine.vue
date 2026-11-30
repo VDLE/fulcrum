@@ -27,6 +27,9 @@ import {
 const StudyReports = defineAsyncComponent(
   () => import('@/components/analytics/StudyReports.vue'),
 )
+const CsvExperimentOverview = defineAsyncComponent(
+  () => import('@/components/analytics/CsvExperimentOverview.vue'),
+)
 
 const props = defineProps({
   studyId: { type: [Number, String], default: null },
@@ -77,6 +80,11 @@ function readQuestionnaireTable(table) {
 }
 const questionnaire = computed(() => readQuestionnaireTable(dataset.value))
 const draftQuestionnaire = computed(() => readQuestionnaireTable(draft.value))
+const experimentTable = computed(() =>
+  ['csv', 'paste'].includes(source.value) && !questionnaire.value.data
+    ? dataset.value
+    : null,
+)
 const canImport = computed(
   () =>
     draftQuestionnaire.value.data ||
@@ -931,6 +939,13 @@ function exportStats() {
           }}
         </v-btn>
         <v-btn
+          v-if="experimentTable && workspace === 'charts'"
+          variant="text"
+          href="#csv-experiment-overview"
+        >
+          Experiment overview
+        </v-btn>
+        <v-btn
           v-if="source !== 'study'"
           variant="text"
           :disabled="pending"
@@ -1242,6 +1257,12 @@ function exportStats() {
         :result="result"
       />
     </section>
+    <CsvExperimentOverview
+      v-if="experimentTable"
+      v-show="workspace === 'charts'"
+      :dataset="experimentTable"
+      :test-result="result"
+    />
     <section
       v-if="source === 'study' && studyId && workspace === 'charts'"
       class="mt-6"
