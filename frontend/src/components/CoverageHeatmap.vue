@@ -1,5 +1,9 @@
 <template>
-  <div class="heatmap-container">
+  <ChartSvgColorEditor
+    class="heatmap-container"
+    marks=".apexcharts-heatmap-rect"
+    :identify="identifyCell"
+  >
     <apexchart
       :key="series"
       ref="chart"
@@ -9,17 +13,19 @@
       :options="chartOptions"
       :series="series"
     ></apexchart>
-  </div>
+  </ChartSvgColorEditor>
 </template>
 
 <script>
 import VueApexCharts from 'vue3-apexcharts'
+import ChartSvgColorEditor from '@/components/analytics/ChartSvgColorEditor.vue'
 
 // Ref Doc: https://github.com/apexcharts/vue3-apexcharts?tab=readme-ov-file
 export default {
   name: 'CoverageHeatmap',
   components: {
     apexchart: VueApexCharts,
+    ChartSvgColorEditor,
   },
   props: {
     tasks: {
@@ -65,6 +71,11 @@ export default {
           }),
         }
       })
+    },
+  },
+  methods: {
+    identifyCell(mark) {
+      return `${this.tasks[Number(mark.getAttribute('i'))]} × ${this.factors[Number(mark.getAttribute('j'))]}`
     },
   },
   data() {

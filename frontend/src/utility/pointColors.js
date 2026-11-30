@@ -16,13 +16,19 @@ const darkPalette = [
 ]
 
 export const supportsPointColors = type =>
-  ['bar', 'box', 'scatter'].includes(type)
+  ['bar', 'box', 'scatter', 'histogram', 'line'].includes(type)
+
+export function paletteColor(index, dark) {
+  const palette = dark ? darkPalette : lightPalette
+  return palette[index % palette.length]
+}
 
 export function pointColor(model, index, dark) {
-  const palette = dark ? darkPalette : lightPalette
   const category = model.type === 'bar' || model.type === 'box'
   return (
-    model.points[index]?.color || palette[category ? index % palette.length : 0]
+    model.points[index]?.color ||
+    model.lineColor ||
+    paletteColor(category ? index : 0, dark)
   )
 }
 

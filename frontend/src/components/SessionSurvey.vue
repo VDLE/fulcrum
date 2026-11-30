@@ -1,5 +1,11 @@
 <template>
   <div>
+    <v-alert v-if="saveError" type="error" variant="tonal" class="mb-3">
+      Could not save the survey.
+      <v-btn variant="text" @click="saveSurveyResults(surveyResultsJson)"
+        >Retry</v-btn
+      >
+    </v-alert>
     <Questionnaire
       :surveyJson="surveyJson"
       :readOnly="false"
@@ -19,28 +25,20 @@ export default {
     surveyJson: { type: Object, required: true },
     participantSessId: { type: Number, required: true },
     survey_type: { type: String, required: true },
+    blockId: { type: String, default: null },
   },
   data() {
     return {
       surveyResultsJson: null,
-      surveyComplete: false,
       saveInProgress: false,
+      saveError: false,
     }
-  },
-  watch: {
-    surveyJson: {
-      immediate: true,
-      handler(newVal) {
-        if (newVal && newVal.title) {
-          console.log('Survey JSON loaded:', newVal)
-        }
-      },
-    },
   },
   methods: {
     async saveSurveyResults(data) {
+      if (this.saveInProgress) return
+      this.saveError = false
       this.surveyResultsJson = data
-      this.surveyComplete = true
 
       if (!this.participantSessId || !this.survey_type) {
         return // Missing fields to save properly
@@ -48,14 +46,19 @@ export default {
 
       this.saveInProgress = true // Prevent spam, resulting in multiple saves/endpoint calls
       try {
-        const path = `/save_survey_results`
+        const path = this.blockId
+          ? '/save_study_block_response'
+          : '/save_survey_results'
         await api.post(path, {
           participant_session_id: this.participantSessId,
-          survey_type: this.survey_type,
+          ...(this.blockId
+            ? { block_id: this.blockId }
+            : { survey_type: this.survey_type }),
           results: this.surveyResultsJson,
         })
         this.$emit('submit')
       } catch (error) {
+        this.saveError = true
         console.error(
           `Failed to save ${this.survey_type} survey results:`,
           error.response?.data || error.message,

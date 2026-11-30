@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-container class="mt-5 about-page">
       <!-- Header -->
       <v-card class="header-card mb-8" elevation="4">
@@ -103,7 +103,7 @@
         </v-row>
       </v-card>
     </v-container>
-  </v-main>
+  </div>
 </template>
 
 <script>

@@ -1,12 +1,35 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue'
 import Papa from 'papaparse'
 import { mean } from 'd3'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from '@/stores/auth'
+import api from '@/axiosInstance'
+import StudySelector from '@/components/analytics/StudySelector.vue'
 import StatsChartBuilder from '@/components/analytics/StatsChartBuilder.vue'
 import { numericCell } from '@/utility/statsChart'
 import StatsSummaryChart from '@/components/analytics/StatsSummaryChart.vue'
+import UeqAnalysis from '@/components/analytics/UeqAnalysis.vue'
+import {
+  dimensionForItem,
+  readQuestionnaire,
+  responseCell,
+  ueqItemHeaders,
+} from '@/utility/ueq'
+
+const StudyReports = defineAsyncComponent(
+  () => import('@/components/analytics/StudyReports.vue'),
+)
+const CsvExperimentOverview = defineAsyncComponent(
+  () => import('@/components/analytics/CsvExperimentOverview.vue'),
+)
 
 const props = defineProps({
   studyId: { type: [Number, String], default: null },
@@ -18,7 +41,11 @@ const sources = [
   ['manual', 'Manual entry', 'Enter a single numeric sample.'],
   ['csv', 'Upload CSV', 'Choose a file with column headers.'],
   ['paste', 'Paste a table', 'Paste CSV or spreadsheet cells with headers.'],
-  ['study', 'Use study data', 'Analyze completed trials from a Fulcrum study.'],
+  [
+    'study',
+    'Use study data',
+    'Analyze trials or survey responses from a Fulcrum study.',
+  ],
 ]
 
 const route = useRoute()
@@ -28,11 +55,41 @@ const chartBuilder = ref(null)
 const previewHeading = ref(null)
 const analysisHeading = ref(null)
 const dropActive = ref(false)
-const source = ref(props.studyId ? 'study' : 'manual')
+const source = ref('manual')
+const studyKind = ref('trials')
+const surveyKinds = ref([])
+let studyRequest
+let calculationRequest
+const studyDataOptions = computed(() => [
+  { title: 'Trial durations', value: 'trials' },
+  ...surveyKinds.value.map(value => ({
+    title: value === 'ueqs' ? 'UEQ-S responses' : 'UEQ responses',
+    value,
+  })),
+])
 const values = ref('')
 const pasted = ref('')
 const draft = shallowRef(null)
 const dataset = shallowRef(null)
+function readQuestionnaireTable(table) {
+  try {
+    return { data: table ? readQuestionnaire(table) : null }
+  } catch (err) {
+    return { error: err.message }
+  }
+}
+const questionnaire = computed(() => readQuestionnaireTable(dataset.value))
+const draftQuestionnaire = computed(() => readQuestionnaireTable(draft.value))
+const experimentTable = computed(() =>
+  ['csv', 'paste'].includes(source.value) && !questionnaire.value.data
+    ? dataset.value
+    : null,
+)
+const canImport = computed(
+  () =>
+    draftQuestionnaire.value.data ||
+    draft.value?.fields.some(field => field.numeric),
+)
 const outcome = ref(null)
 const group = ref(null)
 const test = ref(null)
@@ -221,6 +278,8 @@ function display(value) {
 }
 
 function reset() {
+  calculationRequest?.abort()
+  pending.value = false
   values.value = ''
   pasted.value = ''
   draft.value = null
@@ -232,17 +291,41 @@ function reset() {
   error.value = ''
 }
 
-function chooseSource(next) {
-  if (next === source.value) return
-  reset()
-  source.value = next
+function studyPickerLocation(study) {
+  const query = { ...route.query, source: 'study' }
+  delete query.dataset
+  if (study) query.study = String(study)
+  else delete query.study
+  return { name: 'StatsEngine', query }
 }
 
-function prepare(name, headers, rows) {
-  if (!rows.length)
-    throw new Error('Include at least one data row below the headers.')
-  if (rows.length > MAX_ROWS) throw new Error('Use at most 50,000 data rows.')
-  const fields = headers.map((title, index) => {
+function selectStudy(study) {
+  return router.push(studyPickerLocation(study))
+}
+
+function changeStudyDataset(kind) {
+  return router.replace({
+    name: 'StatsEngine',
+    query: { ...route.query, dataset: kind },
+  })
+}
+
+function chooseSource(next) {
+  if (next === source.value) return
+  if (next === 'study') return router.push(studyPickerLocation())
+  reset()
+  source.value = next
+  if (route.query.source === 'study' || props.studyId) {
+    const query = { ...route.query }
+    delete query.source
+    delete query.study
+    delete query.dataset
+    return router.replace({ name: 'StatsEngine', query })
+  }
+}
+
+function tableFields(headers, rows) {
+  return headers.map((title, index) => {
     let numeric = 0
     let missing = 0
     for (const row of rows) {
@@ -257,7 +340,51 @@ function prepare(name, headers, rows) {
           : 'Mixed'
     return { title, index, numeric: numeric > 0, type, missing }
   })
-  draft.value = { name, fields, rows }
+}
+
+function prepare(name, headers, rows) {
+  if (!rows.length)
+    throw new Error('Include at least one data row below the headers.')
+  if (rows.length > MAX_ROWS) throw new Error('Use at most 50,000 data rows.')
+  draft.value = { name, fields: tableFields(headers, rows), rows }
+}
+
+function editResponse(condition, id, item, raw) {
+  const table = dataset.value
+  const model = questionnaire.value.data
+  const { columns, participants, instrument } = model
+  const [index, responseColumn] = responseCell(model, condition, id, item)
+  const rows = [...table.rows]
+  if (index === undefined) {
+    if (raw === '') return
+    const row = Array(table.fields.length).fill('')
+    const fields = {
+      participant_id: id,
+      condition,
+      item_number: String(item + 1),
+      dimension: dimensionForItem(instrument, item),
+      left_anchor: instrument.items[item][0],
+      right_anchor: instrument.items[item][1],
+      label: participants.get(id),
+      questionnaire: instrument.name,
+    }
+    for (const [key, value] of Object.entries(fields)) {
+      if (Object.hasOwn(columns, key)) row[columns[key]] = value
+    }
+    row[responseColumn] = raw
+    rows.push(row)
+  } else {
+    rows[index] = [...rows[index]]
+    rows[index][responseColumn] = raw
+  }
+  dataset.value = {
+    ...table,
+    rows,
+    fields: tableFields(
+      table.fields.map(field => field.title),
+      rows,
+    ),
+  }
 }
 
 function previewTable(raw, name, delimiter) {
@@ -338,39 +465,112 @@ watch(draft, async data => {
   previewHeading.value?.focus()
 })
 
-async function previewStudy() {
-  if (reading.value || !props.studyId) return
-  draft.value = null
-  error.value = ''
+async function loadStudyDataset(signal = studyRequest?.signal) {
+  if (reading.value || !props.studyId || !signal || signal.aborted) return
+  reset()
   reading.value = true
   try {
-    const response = await fetch(
-      `/api/analytics/${encodeURIComponent(props.studyId)}/analysis-dataset`,
-    )
-    if (!response.headers.get('content-type')?.includes('application/json'))
-      throw new Error('The study data service is unavailable. Try again.')
-    const data = await response.json()
-    if (!response.ok)
-      throw new Error(data.error || 'Study data could not be loaded.')
-    if (!data.rows.length)
-      throw new Error(
-        'This study has no trials from completed, valid sessions yet.',
+    const study = encodeURIComponent(props.studyId)
+    if (studyKind.value !== 'trials') {
+      const response = await fetch(
+        `/api/studies/${study}/survey-export/${studyKind.value}`,
+        { signal },
       )
-    prepare(
-      data.name,
-      data.headers,
-      data.rows.map(row => row.map(cell => String(cell ?? '').trim())),
-    )
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        throw new Error(
+          data.error || 'Study survey responses could not be loaded.',
+        )
+      }
+      const csv = await response.text()
+      if (signal.aborted) return
+      const title = studyDataOptions.value.find(
+        option => option.value === studyKind.value,
+      ).title
+      previewTable(csv, title, ',')
+    } else {
+      const response = await fetch(`/api/analytics/${study}/analysis-dataset`, {
+        signal,
+      })
+      if (!response.headers.get('content-type')?.includes('application/json'))
+        throw new Error('The study data service is unavailable. Try again.')
+      const data = await response.json()
+      if (signal.aborted) return
+      if (!response.ok)
+        throw new Error(data.error || 'Study data could not be loaded.')
+      if (!data.rows.length)
+        throw new Error(
+          'This study has no trials from completed, valid sessions yet.',
+        )
+      prepare(
+        data.name,
+        data.headers,
+        data.rows.map(row => row.map(cell => String(cell ?? '').trim())),
+      )
+    }
   } catch (err) {
-    error.value = err.message
+    if (!signal.aborted) error.value = err.message
   } finally {
-    reading.value = false
+    if (!signal.aborted) reading.value = false
   }
 }
 
-onMounted(() => {
-  if (props.studyId) previewStudy()
-})
+watch(
+  [() => props.studyId, () => route.query.source, () => route.query.dataset],
+  async ([id, requestedSource, requestedDataset], _, onCleanup) => {
+    studyRequest = new AbortController()
+    const { signal } = studyRequest
+    const request = studyRequest
+    onCleanup(() => request.abort())
+    reading.value = false
+    if (!id && requestedSource !== 'study') {
+      if (source.value === 'study') {
+        reset()
+        source.value = 'manual'
+      }
+      return
+    }
+
+    reset()
+    source.value = 'study'
+    const requestedKind = ['trials', 'ueq', 'ueqs'].includes(requestedDataset)
+      ? requestedDataset
+      : null
+    surveyKinds.value =
+      requestedKind && requestedKind !== 'trials' ? [requestedKind] : []
+    studyKind.value = requestedKind ?? 'trials'
+    if (!id) return
+
+    reading.value = true
+    try {
+      const { data } = await api.post(
+        '/load_study',
+        { studyID: id },
+        { signal },
+      )
+      if (signal.aborted) return
+      surveyKinds.value = [
+        ...new Set([
+          ...surveyKinds.value,
+          ...(data.studyFlow || [])
+            .filter(
+              block =>
+                block.kind === 'survey' &&
+                ['ueqs', 'ueq'].includes(block.format),
+            )
+            .map(block => block.format),
+        ]),
+      ]
+      studyKind.value = requestedKind ?? surveyKinds.value[0] ?? 'trials'
+    } catch {
+      // The dataset endpoint can report permission and loading errors directly.
+    } finally {
+      if (!signal.aborted) reading.value = false
+    }
+    await loadStudyDataset(signal)
+  },
+  { immediate: true },
+)
 
 async function importTable() {
   dataset.value = draft.value
@@ -428,9 +628,13 @@ async function calculate() {
         test: test.value,
         ...(test.value === 'paired' ? { pairs: paired.value.pairs } : {}),
       }
+  const request = new AbortController()
+  calculationRequest = request
+  const { signal } = request
   pending.value = true
   try {
     const response = await fetch('/api/stats/describe', {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -439,6 +643,7 @@ async function calculate() {
       throw new Error('The stats service is unavailable. Try again.')
     }
     const data = await response.json()
+    if (signal.aborted) return
     if (!response.ok)
       throw new Error(
         data.error || 'The stats service could not calculate results.',
@@ -459,9 +664,12 @@ async function calculate() {
       skipped: manual ? 0 : skipped,
     }
   } catch (err) {
-    error.value = err.message
+    if (!signal.aborted) error.value = err.message
   } finally {
-    pending.value = false
+    if (calculationRequest === request) {
+      calculationRequest = undefined
+      pending.value = false
+    }
   }
 }
 
@@ -485,9 +693,15 @@ function downloadCsv(name, rows) {
 function exportData(table = dataset.value) {
   const name =
     source.value === 'study'
-      ? `fulcrum-study-${props.studyId}-analysis.csv`
+      ? `fulcrum-study-${props.studyId}-${studyKind.value === 'trials' ? 'analysis' : studyKind.value}.csv`
       : 'fulcrum-dataset.csv'
   downloadCsv(name, [table.fields.map(field => field.title), ...table.rows])
+}
+
+function downloadUeqTemplate() {
+  downloadCsv('fulcrum-ueq-template.csv', [
+    ['participant_id', 'condition', ...ueqItemHeaders],
+  ])
 }
 
 function exportStats() {
@@ -627,23 +841,39 @@ function exportStats() {
           <v-btn variant="text" :disabled="pending" @click="reset">Reset</v-btn>
         </div>
       </form>
-      <div v-else-if="dataset" class="d-flex flex-wrap align-center ga-3">
-        <div class="mr-auto">
-          <h2 class="text-h6">{{ dataset.name }}</h2>
-          <p class="text-medium-emphasis">
-            {{ dataset.rows.length }} rows · {{ dataset.fields.length }} columns
-          </p>
-        </div>
-        <v-btn variant="outlined" @click="exportData()">
-          {{
-            source === 'study' ? 'Download analysis CSV' : 'Download data CSV'
-          }}
+      <div v-else-if="source === 'study'">
+        <StudySelector
+          v-if="auth.isAuthenticated"
+          :study-id="studyId"
+          :disabled="pending"
+          @study-selected="selectStudy"
+        />
+        <v-btn v-else :to="{ name: 'UserLogin' }" variant="outlined">
+          Sign in to use study data
         </v-btn>
-        <v-btn variant="text" :disabled="pending" @click="reset"
-          >Replace dataset</v-btn
+        <v-select
+          v-if="studyId && surveyKinds.length"
+          class="mt-3"
+          :model-value="studyKind"
+          :items="studyDataOptions"
+          :disabled="reading || pending"
+          label="Study dataset"
+          variant="outlined"
+          density="compact"
+          hide-details
+          @update:model-value="changeStudyDataset"
+        />
+        <p v-if="reading" class="mt-3" role="status">Loading study data…</p>
+        <v-btn
+          v-else-if="studyId && !dataset && !draft"
+          class="mt-3"
+          variant="outlined"
+          @click="loadStudyDataset()"
         >
+          {{ error ? 'Retry loading dataset' : 'Preview dataset' }}
+        </v-btn>
       </div>
-      <div v-else-if="source === 'csv'">
+      <div v-else-if="source === 'csv' && !dataset">
         <div
           class="csv-drop"
           :class="{ 'csv-drop--active': dropActive }"
@@ -668,9 +898,18 @@ function exportStats() {
           </p>
         </div>
         <p v-if="reading" role="status" class="mt-2">Reading file…</p>
+        <div class="d-flex flex-wrap align-center ga-3 mt-4">
+          <v-btn variant="outlined" @click="downloadUeqTemplate">
+            Download UEQ CSV template
+          </v-btn>
+          <p class="text-body-2 text-medium-emphasis">
+            Add one row per participant and condition. Reuse participant IDs
+            across conditions for paired comparisons.
+          </p>
+        </div>
       </div>
       <form
-        v-else-if="source === 'paste'"
+        v-else-if="source === 'paste' && !dataset"
         @submit.prevent="previewTable(pasted, 'Pasted table', '')"
       >
         <v-textarea
@@ -683,32 +922,36 @@ function exportStats() {
           >Preview table</v-btn
         >
       </form>
-      <div v-else-if="studyId">
-        <p class="mb-3">
-          Preview one row per trial from completed, valid sessions. When trial
-          timestamps are missing, duration is estimated from the last recorded
-          tracking event.
-        </p>
-        <v-btn color="primary" :loading="reading" @click="previewStudy">{{
-          draft ? 'Refresh preview' : 'Preview study data'
-        }}</v-btn>
-        <p v-if="reading" role="status" class="mt-2">Loading study trials…</p>
-      </div>
-      <div v-else>
-        <p class="mb-3">
-          Open a study from User Studies or Data Analytics and choose Analyze
-          study data.
-        </p>
-        <v-btn
-          :to="{ name: auth.isAuthenticated ? 'DataAnalytics' : 'UserLogin' }"
-          variant="outlined"
-        >
+      <div
+        v-if="dataset"
+        class="d-flex flex-wrap align-center ga-3"
+        :class="{ 'mt-3': source === 'study' }"
+      >
+        <div class="mr-auto">
+          <h2 class="text-h6">{{ dataset.name }}</h2>
+          <p class="text-medium-emphasis">
+            {{ dataset.rows.length }} rows · {{ dataset.fields.length }} columns
+          </p>
+        </div>
+        <v-btn variant="outlined" @click="exportData()">
           {{
-            auth.isAuthenticated
-              ? 'Open Data Analytics'
-              : 'Sign in to use study data'
+            source === 'study' ? 'Download analysis CSV' : 'Download data CSV'
           }}
         </v-btn>
+        <v-btn
+          v-if="experimentTable && workspace === 'charts'"
+          variant="text"
+          href="#csv-experiment-overview"
+        >
+          Experiment overview
+        </v-btn>
+        <v-btn
+          v-if="source !== 'study'"
+          variant="text"
+          :disabled="pending"
+          @click="reset"
+          >Replace dataset</v-btn
+        >
       </div>
     </v-card>
 
@@ -728,6 +971,11 @@ function exportStats() {
       <p class="text-medium-emphasis mb-3">
         Showing up to 5 of {{ draft.rows.length }} rows.
       </p>
+      <p v-if="draftQuestionnaire.data" class="mb-3">
+        {{ draftQuestionnaire.data.instrument.name }} detected ·
+        {{ draftQuestionnaire.data.participants.size }} participants ·
+        {{ draftQuestionnaire.data.conditions.size }} conditions
+      </p>
       <v-table density="compact">
         <thead>
           <tr>
@@ -745,18 +993,13 @@ function exportStats() {
           </tr>
         </tbody>
       </v-table>
-      <v-alert
-        v-if="!draft.fields.some(field => field.numeric)"
-        type="warning"
-        variant="tonal"
-        class="mt-3"
-      >
+      <v-alert v-if="!canImport" type="warning" variant="tonal" class="mt-3">
         Add a column with numeric values before importing.
       </v-alert>
       <v-btn
         class="mt-4"
         color="primary"
-        :disabled="reading || !draft.fields.some(field => field.numeric)"
+        :disabled="reading || !canImport"
         @click="importTable"
       >
         Import dataset
@@ -790,8 +1033,32 @@ function exportStats() {
       Enter a sample of finite numbers to configure a chart.
     </p>
 
+    <v-alert
+      v-if="workspace === 'stats' && questionnaire.error"
+      type="warning"
+      variant="tonal"
+      class="mt-5"
+    >
+      Questionnaire review is unavailable. {{ questionnaire.error }}
+    </v-alert>
     <v-card
-      v-if="dataset && workspace === 'stats'"
+      v-if="questionnaire.data"
+      v-show="workspace === 'stats'"
+      variant="outlined"
+      class="pa-5 mt-5"
+    >
+      <h2 ref="analysisHeading" tabindex="-1" class="text-h6 mb-3">
+        {{ questionnaire.data.instrument.name }} responses
+      </h2>
+      <UeqAnalysis
+        :dataset="dataset"
+        :questionnaire="questionnaire.data"
+        @edit="editResponse"
+      />
+    </v-card>
+
+    <v-card
+      v-if="dataset && workspace === 'stats' && !questionnaire.data"
       variant="outlined"
       class="pa-5 mt-5"
     >
@@ -990,12 +1257,40 @@ function exportStats() {
         :result="result"
       />
     </section>
+    <CsvExperimentOverview
+      v-if="experimentTable"
+      v-show="workspace === 'charts'"
+      :dataset="experimentTable"
+      :test-result="result"
+    />
+    <section
+      v-if="source === 'study' && studyId && workspace === 'charts'"
+      class="mt-6"
+      aria-labelledby="study-overview"
+    >
+      <h2 id="study-overview" class="text-h5 mb-4">Experiment overview</h2>
+      <StudyReports :key="studyId" :study-id="studyId" :workspace="workspace" />
+    </section>
+    <v-expansion-panels
+      v-if="source === 'study' && studyId && workspace === 'stats'"
+      :key="studyId"
+      class="mt-5"
+    >
+      <v-expansion-panel title="Study reports">
+        <v-expansion-panel-text>
+          <StudyReports :study-id="studyId" :workspace="workspace" />
+        </v-expansion-panel-text>
+      </v-expansion-panel>
+    </v-expansion-panels>
   </v-container>
 </template>
 
 <style scoped>
 .stats-page {
+  width: 100%;
   max-width: 70rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .csv-drop {
   border: 1px dashed rgba(var(--v-theme-on-surface), 0.42);
@@ -1038,6 +1333,7 @@ function exportStats() {
   letter-spacing: normal;
 }
 .source-button :deep(.v-btn__content) {
+  min-width: 0;
   align-items: flex-start;
   flex-direction: column;
   gap: 0.25rem;

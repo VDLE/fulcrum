@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-container class="mt-5 profile-page">
       <!-- Banner and Avatar -->
       <div class="banner-container">
@@ -158,7 +158,7 @@
         </v-btn>
       </v-row>
     </v-container>
-  </v-main>
+  </div>
 </template>
 
 <script>
@@ -309,7 +309,7 @@ export default {
 </script>
 
 <style scoped>
-<style scoped > .profile-page {
+.profile-page {
   max-width: 1000px;
   margin: auto;
   padding-top: 24px;

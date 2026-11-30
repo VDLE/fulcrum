@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-row v-if="!completedSession">
       <v-col cols="12" md="10" offset-md="1">
         <v-progress-linear
@@ -13,15 +13,32 @@
     </v-row>
     <v-container v-if="completedSession" class="mt-5 session-complete">
       <v-card class="pa-6" variant="outlined">
-        <h1 ref="completionHeading" tabindex="-1" class="text-h5 mb-2">Session saved</h1>
-        <p class="mb-5">
-          {{ completedSession.isValid
-            ? 'Open the study’s analysis table to review available trials, export a CSV, or create a chart.'
-            : 'This session was marked invalid. You can still analyze trials from other valid sessions in this study.' }}
+        <h1 ref="completionHeading" tabindex="-1" class="text-h5 mb-2">
+          Session saved
+        </h1>
+        <p v-if="!completedSession.isValid" class="mb-5">
+          This session was marked invalid. You can still analyze trials from
+          other valid sessions in this study.
+        </p>
+        <p v-else-if="!trackingRequired && sessionJson.studyFlow" class="mb-5">
+          Return to the study to export completed survey responses. This session
+          ran without desktop tracking.
+        </p>
+        <p v-else-if="!trackingRequired" class="mb-5">
+          This session saved participant information and notes. To collect
+          trials for Stats Engine, select a measurement on the task and run a
+          new session with the tracking tool.
+        </p>
+        <p v-else class="mb-5">
+          Open the study’s analysis table to review available trials, export a
+          CSV, or create a chart.
         </p>
         <div class="d-flex flex-wrap ga-3">
           <v-btn
-            :to="{ name: 'StatsEngine', query: { study: sessionJson.study_id } }"
+            :to="{
+              name: 'StatsEngine',
+              query: { study: sessionJson.study_id },
+            }"
             prepend-icon="mdi-chart-box-outline"
             color="primary"
           >
@@ -34,69 +51,66 @@
     <v-container v-else-if="currStepIndex != null" class="mt-5">
       <v-row>
         <v-col cols="12" md="10" offset-md="1">
-          <!-- Facilitator Action Req to start Local Tracking -->
+          <v-alert v-if="stepError" type="error" variant="tonal" class="mb-3">
+            {{ stepError }}
+            <v-btn variant="text" @click="retryAdvance">Retry</v-btn>
+          </v-alert>
           <TrackingSetup
             v-if="
-              currStepIndex <= 3 && trackingRequired && !trackingToolConnected
+              currentStep?.kind === 'tracking' &&
+              trackingRequired &&
+              !trackingToolConnected
             "
             @submit="handleTrackingReady"
             @quit="exitSession"
           />
-
-          <!-- Consent Ack (if applicable) -->
           <ConsentAckScreen
-            v-if="currStepIndex == 0 && trackingToolConnected"
-            :display="showConsentForm"
-            @update:display="$emit('update:showConsentForm', $event)"
+            v-else-if="currentStep?.kind === 'consent' && hasConsentForm"
+            :display="true"
             :form="consentForm"
             :participantSessId="participantSessId"
             :studyId="sessionJson?.study_id"
             :liveSession="true"
             @submit="advanceNextStep"
           />
-
-          <!-- Demographic Form (always) -->
           <DemographicForm
-            v-if="currStepIndex == 1"
+            v-else-if="currentStep?.kind === 'demographics'"
             :participantSessId="participantSessId"
             @submit="advanceNextStep"
           />
-
-          <!-- Pre-survey Form (if applicable) -->
           <SessionSurvey
-            v-if="showPreSurveyForm && currStepIndex == 2"
-            :surveyJson="preSurveyForm"
+            v-else-if="currentStep?.kind === 'survey' && currentSurvey"
+            :key="currStepIndex"
+            :surveyJson="currentSurvey"
             :participantSessId="participantSessId"
-            survey_type="pre"
+            :survey_type="currentStep.id || currentStep.format"
+            :block-id="currentStep.id"
             @submit="advanceNextStep"
           />
-
-          <!-- Tracking Phase using Fulcrum Tool -->
           <TrackingPhase
-            v-if="currStepIndex == 3 && trackingRequired"
-            :sessionParameters="sessionJson"
-            @submit="advanceNextStep"
+            v-else-if="currentStep?.kind === 'tracking' && trackingRequired"
+            :key="currStepIndex"
+            :sessionParameters="trackingParameters"
+            @submit="finishTrackingStep"
           />
-
-          <!-- Post-survey Form (if applicable) -->
-          <SessionSurvey
-            v-if="showPostSurveyForm && currStepIndex == 4"
-            :surveyJson="postSurveyForm"
-            :participantSessId="participantSessId"
-            survey_type="post"
-            @submit="advanceNextStep"
-          />
-
-          <!-- Researcher Notes/Comments (always) -->
+          <section v-else-if="currentStep?.kind === 'instructions'">
+            <h2 class="text-h5 mb-3">{{ currentStep.task.taskName }}</h2>
+            <p class="mb-3">{{ currentStep.task.taskDirections }}</p>
+            <p class="mb-4">
+              Condition ·
+              {{ sessionJson.factors[currentStep.trial.factorID]?.factorName }}
+            </p>
+            <v-btn color="primary" @click="advanceNextStep">Continue</v-btn>
+          </section>
           <ResearcherNotes
-            v-if="currStepIndex == 5"
+            v-else-if="currentStep?.kind === 'notes'"
             :participantSessId="participantSessId"
             @submit="completeSession"
           />
         </v-col>
       </v-row>
     </v-container>
-  </v-main>
+  </div>
   <!-- Exit button -->
   <v-btn
     v-if="!completedSession"
@@ -134,6 +148,8 @@ import ConsentAckScreen from '@/components/ConsentAckScreen.vue'
 import DemographicForm from '@/components/DemographicForm.vue'
 import SessionSurvey from '@/components/SessionSurvey.vue'
 import TrackingPhase from '@/components/TrackingPhase.vue'
+import { sessionSteps } from '@/utility/studyFlow'
+import { questionnaireForm } from '@/utility/ueq'
 import ResearcherNotes from '@/components/ResearcherNotes.vue'
 
 export default {
@@ -157,6 +173,8 @@ export default {
   data() {
     return {
       currStepIndex: null,
+      stepError: '',
+      advancing: false,
       completedSession: null,
       participantSessId: null,
       sessionJson: null,
@@ -166,15 +184,10 @@ export default {
       // Consent vars
       consentForm: null,
       hasConsentForm: false,
-      showConsentForm: false,
       // Pre survey vars
       preSurveyForm: null,
-      hasPreSurveyForm: false,
-      showPreSurveyForm: false,
       // Post survey vars
       postSurveyForm: null,
-      hasPostSurveyForm: false,
-      showPostSurveyForm: false,
     }
   },
 
@@ -195,16 +208,37 @@ export default {
         return this.exit()
       }
 
-      await this.fetchCurrentStep()
       await this.fetchForms()
+      await this.fetchCurrentStep()
       await this.checkSkipStep()
     },
   },
 
   computed: {
+    steps() {
+      return this.sessionJson ? sessionSteps(this.sessionJson) : []
+    },
+    currentStep() {
+      return this.steps[this.currStepIndex]
+    },
+    trackingParameters() {
+      const session = this.currentStep.session
+      return this.sessionJson.studyFlow
+        ? { ...session, studyFlowStep: this.currStepIndex }
+        : session
+    },
+    currentSurvey() {
+      const block = this.currentStep
+      if (block?.kind !== 'survey') return null
+      if (block.format === 'pre') return this.preSurveyForm
+      if (block.format === 'post') return this.postSurveyForm
+      if (block.format === 'custom')
+        return { ...block.definition, title: block.title }
+      return questionnaireForm(block.format, block.title)
+    },
     progressTracker() {
       return Number.isInteger(this.currStepIndex)
-        ? (this.currStepIndex / 6) * 100
+        ? (this.currStepIndex / this.steps.length) * 100
         : 0
     },
   },
@@ -221,29 +255,47 @@ export default {
 
     // Move to next step in session workflow + save current step to db incase user wants to exit and come back later
     async advanceNextStep() {
+      if (this.advancing) return
+      this.advancing = true
+      this.stepError = ''
       try {
-        const response = await api.post('/update_current_session_step', {
-          participant_session_id: this.participantSessId,
-        })
-        this.currStepIndex = response.data.current_step_index
+        do {
+          const response = await api.post('/update_current_session_step', {
+            participant_session_id: this.participantSessId,
+            expected_step: this.currStepIndex,
+          })
+          this.currStepIndex = response.data.current_step_index
+        } while (this.shouldSkipStep())
       } catch (err) {
         console.error('Failed to update step:', err)
-        return
+        this.stepError = 'Could not advance the session.'
+      } finally {
+        this.advancing = false
       }
-
-      await this.checkSkipStep()
     },
 
-    // Certain steps are optional or dependent on what files were uploaded during study creation which we may need to skip past
+    shouldSkipStep() {
+      return (
+        (this.currentStep?.kind === 'consent' && !this.hasConsentForm) ||
+        (this.currentStep?.kind === 'survey' && !this.currentSurvey) ||
+        (this.currentStep?.kind === 'tracking' && !this.trackingRequired)
+      )
+    },
+
     async checkSkipStep() {
-      while (
-        (this.currStepIndex === 0 && !this.hasConsentForm) ||
-        (this.currStepIndex === 2 && !this.hasPreSurveyForm) ||
-        (this.currStepIndex === 3 && !this.trackingRequired) ||
-        (this.currStepIndex === 4 && !this.hasPostSurveyForm)
-      ) {
-        await this.advanceNextStep()
-      }
+      if (this.shouldSkipStep()) await this.advanceNextStep()
+    },
+
+    async finishTrackingStep() {
+      const index = this.currStepIndex
+      await this.advanceNextStep()
+      if (this.currStepIndex !== index) this.trackingToolConnected = false
+    },
+
+    async retryAdvance() {
+      if (this.currentStep?.kind === 'tracking' && !this.shouldSkipStep())
+        await this.finishTrackingStep()
+      else await this.advanceNextStep()
     },
 
     handleTrackingReady() {
@@ -265,7 +317,6 @@ export default {
             return task.measurementOptions && task.measurementOptions.length > 0
           },
         )
-        console.log('Tracking required?', this.trackingRequired)
       } catch (err) {
         console.error('Failed retrieving session JSON:', err)
       }
@@ -290,21 +341,14 @@ export default {
           })
           this.consentForm = blob
           this.hasConsentForm = true
-          if (this.currStepIndex == 0) {
-            this.showConsentForm = true
-          }
         } else if (response.status === 204) {
           this.hasConsentForm = false
-          this.showConsentForm = false
         }
       } catch (err) {
         // Expected a consent form but failed to get it so still show ack dialog even if they cannot see the form
         console.warn('Error fetching consent form:', err)
         this.consentForm = null
         this.hasConsentForm = true // Supposed to but did not populate, but we can still get ack
-        if (this.currStepIndex == 0) {
-          this.showConsentForm = true
-        }
       }
     },
 
@@ -324,25 +368,9 @@ export default {
           })
           const text = await file.text()
           this[`${survey_type}SurveyForm`] = JSON.parse(text)
-
-          if (survey_type == 'pre') {
-            this.hasPreSurveyForm = true
-            this.showPreSurveyForm = true
-          } else if (survey_type == 'post') {
-            this.hasPostSurveyForm = true
-            this.showPostSurveyForm = true
-          }
-        } else if (response.status === 204) {
-          if (survey_type == 'pre') {
-            this.hasPreSurveyForm = false
-            this.showPreSurveyForm = false
-          } else if (survey_type == 'post') {
-            this.hasPostSurveyForm = false
-            this.showPostSurveyForm = false
-          }
         }
       } catch (err) {
-        if (err.response.status !== 204) {
+        if (err.response?.status !== 204) {
           console.warn(`${survey_type} survey form retrieval failed:`, err)
         }
       }
@@ -350,8 +378,10 @@ export default {
 
     async fetchForms() {
       await this.fetchConsentForm()
-      await this.fetchSurveyForm('pre')
-      await this.fetchSurveyForm('post')
+      if (!this.sessionJson.studyFlow) {
+        await this.fetchSurveyForm('pre')
+        await this.fetchSurveyForm('post')
+      }
     },
 
     // Allows us to know what step to start at if we are resuming an "in_progress" session currently
@@ -361,7 +391,6 @@ export default {
           participant_session_id: this.participantSessId,
         })
         this.currStepIndex = response.data.current_step_index
-        console.log('Session Position:', this.currStepIndex)
       } catch (err) {
         console.error('Failed to retrieve step index:', err)
       }

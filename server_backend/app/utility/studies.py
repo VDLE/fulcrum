@@ -138,7 +138,7 @@ def get_all_study_data_helper(study_id):
             task_directions AS 'Task Directions',
             duration AS 'Duration'
         FROM task
-        WHERE study_id = %s;
+        WHERE study_id = %s ORDER BY task_id;
         """
         cur.execute(get_tasks, (study_id,))
         task_res = cur.fetchall()
@@ -150,7 +150,7 @@ def get_all_study_data_helper(study_id):
             factor_name AS 'Factor Name',
             factor_description AS 'Factor Description'
         FROM factor
-        WHERE study_id = %s;
+        WHERE study_id = %s ORDER BY factor_id;
         
         """
         cur.execute(get_factors, (study_id,))

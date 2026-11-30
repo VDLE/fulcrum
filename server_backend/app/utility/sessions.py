@@ -11,7 +11,7 @@ from app.utility.db_connection import get_db_connection
 logger = logging.getLogger(__name__)
 
 
-def process_trial_file(cur, conn, trial_id, participant_dir, trial_folder, file_name):
+def process_trial_file(cur, conn, trial_id, participant_dir, trial_folder, file_name, *, commit=True):
     # Full path
     data_instance_path = os.path.join(trial_folder, file_name)
 
@@ -39,7 +39,8 @@ def process_trial_file(cur, conn, trial_id, participant_dir, trial_folder, file_
     VALUES(%s, %s)
     """
     cur.execute(insert_session_data_instance, (trial_id, measurement_option_id))
-    conn.commit()
+    if commit:
+        conn.commit()
 
     # Get the inserted session data instance ID
     cur.execute("SELECT LAST_INSERT_ID()")
@@ -60,7 +61,8 @@ def process_trial_file(cur, conn, trial_id, participant_dir, trial_folder, file_
     cur.execute(
         update_results_path, (absolute_data_instance_path, session_data_instance_id)
     )
-    conn.commit()
+    if commit:
+        conn.commit()
 
     # Use shutil.move instead of os.rename: /tmp is overlayfs but
     # RESULTS_BASE_DIR_PATH is a named volume, so os.rename raises EXDEV.

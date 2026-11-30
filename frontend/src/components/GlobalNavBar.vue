@@ -16,12 +16,6 @@
         title="Create New Study"
       ></v-list-item>
 
-      <!-- Data Analytics Workspace -->
-      <v-list-item
-        to="/DataAnalytics"
-        prepend-icon="mdi-chart-box-outline"
-        title="Data Analytics"
-      ></v-list-item>
       <v-list-item
         :to="{ name: 'StatsEngine', query: studyQuery }"
         prepend-icon="mdi-calculator"
@@ -50,11 +44,12 @@ export default {
   setup() {
     const router = useRouter()
     const route = useRoute()
-    const studyQuery = computed(() =>
-      route.name === 'StatsEngine' && route.query.study
-        ? { study: route.query.study }
-        : {},
-    )
+    const studyQuery = computed(() => {
+      if (route.name !== 'StatsEngine') return {}
+      const query = { ...route.query }
+      delete query.engine
+      return query
+    })
     const studyStore = useStudyStore()
 
     const handleCreateNewStudy = () => {

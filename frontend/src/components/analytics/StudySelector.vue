@@ -1,146 +1,73 @@
+<script setup>
+import { onMounted, ref } from 'vue'
+import api from '@/axiosInstance'
+
+defineProps({
+  studyId: { type: String, default: null },
+  disabled: Boolean,
+})
+defineEmits(['study-selected'])
+
+const studies = ref([])
+const loading = ref(false)
+const error = ref(false)
+
+async function refresh() {
+  loading.value = true
+  error.value = false
+  try {
+    const { data } = await api.get('/get_study_data')
+    studies.value = (Array.isArray(data) ? data : []).map(
+      ([, id, name, description]) => ({
+        id: String(id),
+        name,
+        description,
+      }),
+    )
+  } catch {
+    error.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(refresh)
+</script>
+
 <template>
-  <div class="study-selector">
-    <!-- Main study dropdown with search -->
+  <div class="d-flex flex-wrap align-start ga-2">
     <v-select
-      v-model="selectedStudyId"
-      :items="studyOptions"
+      class="study-picker"
+      :model-value="studyId"
+      :items="studies"
+      :loading="loading"
+      :disabled="disabled || loading"
+      :error-messages="error ? 'Could not load studies.' : []"
       item-title="name"
       item-value="id"
-      label="Select Study"
+      label="Experiment study"
+      no-data-text="No studies available."
       variant="outlined"
       density="compact"
-      :loading="loading"
-      :error-messages="errorMessage"
-      :disabled="disabled || loading || studyOptions.length === 0"
+      hide-details="auto"
+      @update:model-value="$emit('study-selected', $event)"
     >
-      <!-- Study icon -->
-      <template v-slot:prepend>
-        <v-icon color="primary">mdi-clipboard-text</v-icon>
-      </template>
-
-      <!-- Custom display for selected study -->
-      <template v-slot:item="{ item, props }">
-        <v-list-item v-bind="props">
-          <v-list-item-title>{{ item.raw.name }}</v-list-item-title>
-          <v-list-item-subtitle v-if="item.raw.stats">
-            {{ item.raw.stats.participants }} participants
-          </v-list-item-subtitle>
-        </v-list-item>
-      </template>
-
-      <!-- Empty state when no studies exist -->
-      <template v-slot:no-data>
-        <div class="pa-2 text-center">
-          <v-icon color="grey-lighten-1" size="24"
-            >mdi-alert-circle-outline</v-icon
-          >
-          <p class="mb-0 mt-1">No studies available</p>
-        </div>
+      <template #item="{ props, item }">
+        <v-list-item
+          v-bind="props"
+          role="option"
+          :subtitle="item.raw.description"
+        />
       </template>
     </v-select>
-
-    <!-- Refresh button with tooltip -->
-    <v-tooltip location="bottom">
-      <template v-slot:activator="{ props }">
-        <div class="d-inline-block ml-2">
-          <v-btn
-            icon
-            size="small"
-            color="primary"
-            @click="refreshStudies"
-            :loading="loading"
-            :disabled="disabled"
-            v-bind="props"
-          >
-            <v-icon>mdi-refresh</v-icon>
-          </v-btn>
-        </div>
-      </template>
-      <span>Refresh study list</span>
-    </v-tooltip>
+    <v-btn v-if="error" variant="text" :loading="loading" @click="refresh">
+      Retry loading studies
+    </v-btn>
   </div>
 </template>
 
-<script>
-import { ref, computed, onMounted, watch } from 'vue'
-import { useAnalyticsStore } from '@/stores/analyticsStore'
-
-export default {
-  name: 'StudySelector',
-  emits: ['study-selected'],
-
-  setup(props, { emit }) {
-    const analyticsStore = useAnalyticsStore()
-    const loading = ref(false)
-    const errorMessage = ref('')
-    const disabled = ref(false)
-    const selectedStudyId = ref(null)
-
-    // Fetch studies when the component mounts
-    onMounted(async () => {
-      await fetchStudies()
-    })
-
-    // Watch for changes in the selected study
-    watch(selectedStudyId, newId => {
-      if (newId) {
-        emit('study-selected', newId)
-      }
-    })
-
-    // Computed property to format studies for the dropdown
-    const studyOptions = computed(() => {
-      console.log(
-        'Building study options list with',
-        analyticsStore.getStudies.length,
-        'studies',
-      )
-      // Map studies from store to dropdown options
-      return analyticsStore.getStudies.map(study => ({
-        id: study.id,
-        name: study.name,
-        description: study.description,
-        status: study.status || 'Active',
-        stats: study.stats || null,
-      }))
-    })
-
-    // Method to fetch studies from the API
-    const fetchStudies = async () => {
-      loading.value = true
-      errorMessage.value = ''
-
-      try {
-        await analyticsStore.fetchStudies()
-        loading.value = false
-      } catch (error) {
-        console.error('Failed to fetch studies:', error)
-        errorMessage.value = 'Failed to load studies'
-        loading.value = false
-      }
-    }
-
-    // Method to refresh studies list
-    const refreshStudies = () => {
-      fetchStudies()
-    }
-
-    return {
-      selectedStudyId,
-      studyOptions,
-      loading,
-      errorMessage,
-      disabled,
-      refreshStudies,
-    }
-  },
-}
-</script>
-
 <style scoped>
-.study-selector {
-  display: flex;
-  align-items: center;
-  min-width: 250px;
+.study-picker {
+  min-width: 0;
 }
 </style>

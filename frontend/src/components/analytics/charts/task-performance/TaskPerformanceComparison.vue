@@ -78,22 +78,28 @@
         </div>
 
         <!-- D3 chart container with !important styles to force display -->
-        <div
+        <ChartSvgColorEditor
           v-else
-          ref="chartContainer"
-          class="chart-content"
-          style="
-            display: block !important;
-            height: 400px !important;
-            visibility: visible !important;
-          "
-        ></div>
+          marks=".bar"
+          :scope="JSON.stringify([studyId, selectedMetric])"
+        >
+          <div
+            ref="chartContainer"
+            class="chart-content"
+            style="
+              display: block !important;
+              height: 400px !important;
+              visibility: visible !important;
+            "
+          ></div>
+        </ChartSvgColorEditor>
       </div>
     </v-card-text>
   </v-card>
 </template>
 
 <script>
+import ChartSvgColorEditor from '@/components/analytics/ChartSvgColorEditor.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import ChartRenderer from './ChartRenderer'
 import MetricProcessor from './MetricProcessor'
@@ -101,6 +107,7 @@ import { forceRender } from './forceRender'
 import analyticsApi from '../../../../api/analyticsApi'
 
 export default {
+  components: { ChartSvgColorEditor },
   name: 'TaskPerformanceComparison',
   props: {
     studyId: {

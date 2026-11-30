@@ -130,12 +130,12 @@
               dense
               class="elevation-2"
             >
-              <template v-slot:item.sessionName="{ item }">
+              <template #[`item.sessionName`]="{ item }">
                 <div class="study-name">
                   {{ item.sessionName }}
                 </div>
               </template>
-              <template v-slot:item.status="{ value }">
+              <template #[`item.status`]="{ value }">
                 <v-chip
                   :color="
                     {
@@ -153,7 +153,7 @@
                   }}
                 </v-chip>
               </template>
-              <template v-slot:item.validity="{ item }">
+              <template #[`item.validity`]="{ item }">
                 <div v-if="item.status == 'complete'">
                   <v-chip
                     :color="item.validity == 'Valid' ? 'green' : 'red'"
@@ -164,7 +164,7 @@
                 </div>
                 <span v-else class="text-disabled">- -</span>
               </template>
-              <template v-slot:item.comments="{ item }">
+              <template #[`item.comments`]="{ item }">
                 <div v-if="item.comments != 'No comments'">
                   {{
                     item.comments.length > 100
@@ -174,7 +174,7 @@
                 </div>
                 <span v-else class="text-disabled">- -</span>
               </template>
-              <template v-slot:item.actions="{ item }">
+              <template #[`item.actions`]="{ item }">
                 <template v-if="item.status == 'complete'">
                   <v-icon
                     v-tooltip="'Download Results'"
@@ -251,16 +251,51 @@
     <v-row justify="center">
       <v-col cols="auto">
         <div class="d-flex flex-wrap ga-3">
-          <v-btn @click="setupSession()" color="primary">Setup New Session</v-btn>
+          <v-btn @click="setupSession()" color="primary"
+            >Setup New Session</v-btn
+          >
           <v-btn
             v-if="studyID"
-            :to="{ name: 'StatsEngine', query: { study: studyID } }"
+            :to="{
+              name: 'StatsEngine',
+              query: {
+                study: studyID,
+                dataset: surveyExports.find(format => format !== 'custom'),
+              },
+            }"
             prepend-icon="mdi-chart-box-outline"
             variant="outlined"
           >
             Analyze study data
           </v-btn>
+          <v-menu v-if="surveyExports.length">
+            <template #activator="{ props }">
+              <v-btn
+                v-bind="props"
+                variant="outlined"
+                prepend-icon="mdi-download"
+                >Export survey responses</v-btn
+              >
+            </template>
+            <v-list>
+              <v-list-item
+                v-for="format in surveyExports"
+                :key="format"
+                :title="
+                  {
+                    ueqs: 'UEQ-S CSV',
+                    ueq: 'UEQ CSV',
+                    custom: 'Custom surveys JSON',
+                  }[format]
+                "
+                @click="exportStudySurveys(format)"
+              />
+            </v-list>
+          </v-menu>
         </div>
+      </v-col>
+      <v-col v-if="surveyExportError" cols="12">
+        <v-alert type="error" variant="tonal">{{ surveyExportError }}</v-alert>
       </v-col>
     </v-row>
   </v-navigation-drawer>
@@ -270,7 +305,6 @@
 import api from '@/axiosInstance'
 import CoverageHeatmap from '@/components/CoverageHeatmap.vue'
 import { useStudyStore } from '@/stores/study'
-import { onUnmounted } from 'vue'
 export default {
   props: {
     drawer: {
@@ -283,6 +317,7 @@ export default {
   },
   data() {
     return {
+      surveyExportError: '',
       studyName: '',
       studyDescription: '',
       studyDesignType: '',
@@ -315,6 +350,16 @@ export default {
   },
 
   computed: {
+    surveyExports() {
+      return [
+        ...new Set(
+          (this.focus_study?.studyFlow || [])
+            .filter(block => block.kind === 'survey' && block.format !== 'none')
+            .map(block => block.format),
+        ),
+      ]
+    },
+
     drawerProxy: {
       get() {
         // For reading the parent's value (in UserStudies.vue)
@@ -352,6 +397,28 @@ export default {
   },
 
   methods: {
+    async exportStudySurveys(format) {
+      this.surveyExportError = ''
+      try {
+        const { data } = await api.get(
+          `/studies/${this.studyID}/survey-export/${format}`,
+          { responseType: 'blob' },
+        )
+        const url = URL.createObjectURL(data)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `fulcrum-study-${this.studyID}-${format}.${format === 'custom' ? 'json' : 'csv'}`
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      } catch (error) {
+        this.surveyExportError = 'Could not export survey responses.'
+        if (error.response?.status === 404) {
+          this.surveyExportError =
+            'There are no responses from completed, valid sessions for this survey type.'
+        }
+      }
+    },
+
     // Retrieving all information on the study
     async fetchStudyDetails(studyID) {
       if (!studyID) {
@@ -360,6 +427,7 @@ export default {
       }
       try {
         const response = await api.post('/load_study', { studyID })
+        this.surveyExportError = ''
         this.focus_study = response.data
 
         this.studyName = this.focus_study.studyName
@@ -448,9 +516,10 @@ export default {
     openSession(item) {
       const studyStore = useStudyStore()
       studyStore.setSessionID(item.sessionID)
-      studyStore.setDrawerStudyID(item.sessionID)
+      studyStore.setDrawerStudyID(this.studyID)
       this.$router.push({
-        name: 'DataAnalytics',
+        name: 'StatsEngine',
+        query: { study: this.studyID, engine: 'charts', source: 'study' },
       })
     },
 

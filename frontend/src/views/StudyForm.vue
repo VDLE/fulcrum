@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <v-container class="mt-5">
       <v-row>
         <v-col cols="12" md="10">
@@ -18,129 +18,177 @@
                 :participantCountRules="participantCountRules"
               />
             </v-card>
-            <h3>Tasks</h3>
-            <v-expansion-panels multiple v-model="expandedTPanels">
-              <v-expansion-panel v-for="(task, index) in tasks" :key="index">
-                <v-expansion-panel-title @click="toggleTaskPanel(index)">
-                  <template v-slot:default="{}">
-                    <div
-                      style="
-                        display: flex;
-                        justify-content: space-between;
-                        align-items: center;
-                        width: 100%;
+            <h2 class="text-h6 font-weight-bold mb-2">Study flow</h2>
+            <p class="text-body-2 mb-3">
+              Drag blocks or use the arrow buttons to change their order.
+              Factors define the conditions used by tasks.
+            </p>
+            <v-alert
+              v-if="flowError"
+              type="warning"
+              variant="tonal"
+              class="mb-3"
+              >{{ flowError }}</v-alert
+            >
+            <draggable
+              v-model="blocks"
+              item-key="id"
+              handle=".block-handle"
+              :animation="180"
+              class="d-flex flex-column ga-3"
+            >
+              <template #item="{ element: block, index }">
+                <v-card variant="outlined" class="pa-4">
+                  <div class="d-flex align-center ga-2 mb-3">
+                    <h3 class="text-subtitle-1 font-weight-medium mr-auto">
+                      {{ blockTitle(block) }}
+                    </h3>
+                    <v-btn
+                      icon="mdi-chevron-up"
+                      variant="text"
+                      size="small"
+                      :disabled="index === 0"
+                      :aria-label="`Move ${blockTitle(block)} up`"
+                      @click="moveBlock(index, -1)"
+                    />
+                    <v-btn
+                      icon="mdi-chevron-down"
+                      variant="text"
+                      size="small"
+                      :disabled="index === blocks.length - 1"
+                      :aria-label="`Move ${blockTitle(block)} down`"
+                      @click="moveBlock(index, 1)"
+                    />
+                    <v-btn
+                      v-tooltip="'Drag to reorder'"
+                      class="block-handle"
+                      icon="mdi-drag-vertical"
+                      type="button"
+                      variant="text"
+                      size="small"
+                      tabindex="-1"
+                      :aria-label="`Drag ${blockTitle(block)} to reorder`"
+                    />
+                    <v-btn
+                      v-if="
+                        block.kind === 'consent' ||
+                        block.kind === 'survey' ||
+                        (block.kind === 'task' && tasks.length > 1)
                       "
-                    >
-                      <span>{{ 'Task ' + (index + 1) }}</span>
-                    </div>
-                  </template>
-                </v-expansion-panel-title>
-                <v-expansion-panel-text>
-                  <Task
-                    :ref="el => (taskRefs[index] = el)"
-                    :task="tasks[index]"
-                    @update:task="updateTask(index, $event)"
+                      icon="mdi-delete-outline"
+                      variant="text"
+                      size="small"
+                      :aria-label="`Remove ${blockTitle(block)}`"
+                      @click="removeBlock(index)"
+                    />
+                  </div>
+                  <ConsentUpload
+                    v-if="block.kind === 'consent'"
+                    v-model:consentUpload="consentUpload"
+                    v-model:showConsentPreview="showConsentPreview"
                   />
-                </v-expansion-panel-text>
-              </v-expansion-panel>
-            </v-expansion-panels>
+                  <div v-else-if="block.kind === 'task'">
+                    <Task
+                      :ref="el => (taskRefs[block.taskIndex] = el)"
+                      :task="tasks[block.taskIndex]"
+                      @update:task="updateTask(block.taskIndex, $event)"
+                    />
+                    <v-select
+                      v-model="block.factorIndex"
+                      :items="factorChoices"
+                      label="Factor for this task"
+                      hint="Add or rename conditions in the Factors block."
+                      persistent-hint
+                    />
+                  </div>
+                  <div v-else-if="block.kind === 'survey'">
+                    <p
+                      v-if="block.format !== 'none' && surveyCondition(index)"
+                      class="text-body-2 mb-3"
+                    >
+                      Export condition · {{ surveyCondition(index) }}
+                    </p>
+                    <StudySurveyBlock v-model="blocks[index]" />
+                  </div>
+                  <div v-else-if="block.kind === 'factors'">
+                    <v-expansion-panels multiple v-model="expandedFPanels">
+                      <v-expansion-panel
+                        v-for="(factor, index) in factors"
+                        :key="index"
+                      >
+                        <v-expansion-panel-title
+                          @click="toggleFactorPanel(index)"
+                        >
+                          <template v-slot:default="{}">
+                            <div
+                              style="
+                                display: flex;
+                                justify-content: space-between;
+                                align-items: center;
+                                width: 100%;
+                              "
+                            >
+                              <span>{{
+                                'Factor ' + String.fromCharCode(65 + index)
+                              }}</span>
+                            </div>
+                          </template>
+                        </v-expansion-panel-title>
+                        <v-expansion-panel-text>
+                          <Factor
+                            :ref="el => (factorRefs[index] = el)"
+                            :factor="factor"
+                          />
+                        </v-expansion-panel-text>
+                      </v-expansion-panel>
+                    </v-expansion-panels>
 
-            <div class="action-btns">
+                    <div class="action-btns">
+                      <v-btn
+                        @click="addTaskFactor('factor')"
+                        color="grey"
+                        class="add-rmv-btn"
+                        >+</v-btn
+                      >
+                      <v-btn
+                        @click="
+                          displayDialog({
+                            title: 'Remove Confirmation',
+                            text: 'Are you sure you want to remove this factor?',
+                            source: 'factor',
+                          })
+                        "
+                        :disabled="!canRemoveFactor"
+                        color="grey"
+                        class="add-rmv-btn"
+                        >-</v-btn
+                      >
+                    </div>
+                  </div>
+                </v-card>
+              </template>
+            </draggable>
+            <div class="d-flex flex-wrap ga-2 mt-3">
               <v-btn
+                v-if="!blocks.some(block => block.kind === 'consent')"
+                variant="outlined"
+                prepend-icon="mdi-plus"
+                @click="addConsent"
+                >Add consent</v-btn
+              >
+              <v-btn
+                variant="outlined"
+                prepend-icon="mdi-plus"
                 @click="addTaskFactor('task')"
-                color="grey"
-                class="add-rmv-btn"
-                >+</v-btn
+                >Add task</v-btn
               >
               <v-btn
-                @click="
-                  displayDialog({
-                    title: 'Remove Confirmation',
-                    text: 'Are you sure you want to remove this task?',
-                    source: 'task',
-                  })
-                "
-                :disabled="!canRemoveTask"
-                color="grey"
-                class="add-rmv-btn"
-                >-</v-btn
+                variant="outlined"
+                prepend-icon="mdi-plus"
+                @click="addSurvey"
+                >Add survey</v-btn
               >
             </div>
-
-            <h3>Factors</h3>
-            <v-expansion-panels multiple v-model="expandedFPanels">
-              <v-expansion-panel
-                v-for="(factor, index) in factors"
-                :key="index"
-              >
-                <v-expansion-panel-title @click="toggleFactorPanel(index)">
-                  <template v-slot:default="{}">
-                    <div
-                      style="
-                        display: flex;
-                        justify-content: space-between;
-                        align-items: center;
-                        width: 100%;
-                      "
-                    >
-                      <span>{{
-                        'Factor ' + String.fromCharCode(65 + index)
-                      }}</span>
-                    </div>
-                  </template>
-                </v-expansion-panel-title>
-                <v-expansion-panel-text>
-                  <Factor
-                    :ref="el => (factorRefs[index] = el)"
-                    :factor="factor"
-                  />
-                </v-expansion-panel-text>
-              </v-expansion-panel>
-            </v-expansion-panels>
-
-            <div class="action-btns">
-              <v-btn
-                @click="addTaskFactor('factor')"
-                color="grey"
-                class="add-rmv-btn"
-                >+</v-btn
-              >
-              <v-btn
-                @click="
-                  displayDialog({
-                    title: 'Remove Confirmation',
-                    text: 'Are you sure you want to remove this factor?',
-                    source: 'factor',
-                  })
-                "
-                :disabled="!canRemoveFactor"
-                color="grey"
-                class="add-rmv-btn"
-                >-</v-btn
-              >
-            </div>
-
-            <!-- Forms/Uploads Section -->
-            <h3 class="text-h6 font-weight-bold mb-2">Forms / Uploads</h3>
-            <div class="text-medium-emphasis">
-              (All file uploads below are optional)
-            </div>
-            <v-card class="pa-4 mb-6">
-              <ConsentUpload
-                v-model:consentUpload="consentUpload"
-                v-model:showConsentPreview="showConsentPreview"
-              />
-              <SurveyUploads
-                v-model:preSurveyUpload="preSurveyUpload"
-                v-model:postSurveyUpload="postSurveyUpload"
-                @update:parsedPreSurveyJson="parsedPreSurveyJson = $event"
-                @update:parsedPostSurveyJson="parsedPostSurveyJson = $event"
-                @update:surveyValidationError="surveyValidationError = $event"
-                @update:surveyValidationErrorMsg="
-                  surveyValidationErrorMsg = $event
-                "
-              />
-            </v-card>
 
             <!-- Provide a template Survey to help -->
             <v-btn
@@ -200,14 +248,10 @@
         {{ alertMessage }}
       </v-alert>
     </v-container>
-  </v-main>
+  </div>
 
   <v-snackbar v-model="collapseError" :timeout="2000" color="red">
     {{ collapseErrorMsg }}
-  </v-snackbar>
-
-  <v-snackbar v-model="surveyValidationError" :timeout="5000" color="red">
-    {{ surveyValidationErrorMsg }}
   </v-snackbar>
 </template>
 
@@ -220,8 +264,16 @@ import Task from '../components/Task.vue'
 import Factor from '../components/Factor.vue'
 import StudyDetails from '@/components/StudyDetails.vue'
 import ConsentUpload from '@/components/ConsentUpload.vue'
-import SurveyUploads from '@/components/SurveyUploads.vue'
+import StudySurveyBlock from '@/components/StudySurveyBlock.vue'
+import draggable from 'vuedraggable'
 import { useStudyStore } from '@/stores/study'
+
+// Stable keys keep uploaded forms and task values attached during drag and drop.
+function newBlockId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)), byte =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+}
 
 export default {
   components: {
@@ -229,7 +281,8 @@ export default {
     Factor,
     StudyDetails,
     ConsentUpload,
-    SurveyUploads,
+    StudySurveyBlock,
+    draggable,
   },
 
   setup() {
@@ -250,28 +303,19 @@ export default {
       studyDesignType: null,
       participantCount: '',
       tasks: [],
+      blocks: [
+        { id: 'consent', kind: 'consent' },
+        { id: 'pre', kind: 'survey', title: 'Pre-survey', format: 'none' },
+        { id: 'factors', kind: 'factors' },
+        { id: 'post', kind: 'survey', title: 'Post-survey', format: 'none' },
+      ],
       factors: [],
-      expandedTPanels: [0],
       expandedFPanels: [0],
 
       // FILE UPLOADS
       //Consent
       consentUpload: null,
       showConsentPreview: false,
-      //Pre-survey
-      preSurveyUpload: null,
-      parsedPreSurveyJson: null,
-      preSurveyUploadValid: false,
-      showPreSurveyPreview: false,
-      // Post-survey
-      postSurveyUpload: null,
-      parsedPostSurveyJson: null,
-      postSurveyUploadValid: false,
-      showPostSurveyPreview: false,
-      // Both surveys
-      surveyValidationError: false,
-      surveyValidationErrorMsg: '',
-
       // input validation for form fields (not tasks or factors)
       studyNameRules: [
         v => !!v || 'Study name is required.',
@@ -293,7 +337,6 @@ export default {
       alertType: 'success',
       alertMessage: '',
       studyID: null,
-      userID: null,
       editMode: false,
     }
   },
@@ -303,8 +346,9 @@ export default {
       const validate = (rules, value) =>
         rules.every(rule => rule(value) === true)
 
-      const tasksValid = this.expandedTPanels.every(
-        index => this.taskRefs[index]?.validateTaskFields?.() ?? true,
+      const tasksValid = this.tasks.every(
+        (task, index) =>
+          task.taskName?.trim() && this.taskRefs[index]?.validateTaskFields(),
       )
       const factorsValid = this.expandedFPanels.every(
         index => this.factorRefs[index]?.validateFactorFields?.() ?? true,
@@ -315,12 +359,46 @@ export default {
         validate(this.studyDescriptionRules, this.studyDescription) &&
         validate(this.studyDesignTypeRules, this.studyDesignType) &&
         validate(this.participantCountRules, this.participantCount) &&
+        !this.flowError &&
         tasksValid &&
         factorsValid
       )
     },
-    canRemoveTask() {
-      return this.tasks.length > 1
+    flowError() {
+      if (this.blocks.length > 100) return 'Use at most 100 study blocks.'
+      const active = this.blocks.filter(
+        block =>
+          block.kind !== 'factors' &&
+          (block.kind !== 'survey' || block.format !== 'none'),
+      )
+      if (this.consentUpload && active[0]?.kind !== 'consent') {
+        return 'Move consent before the first task or survey when a consent PDF is attached.'
+      }
+      if (
+        this.blocks.some(
+          block => block.kind === 'task' && !this.factors[block.factorIndex],
+        )
+      ) {
+        return 'Assign a factor to each task before saving.'
+      }
+      if (
+        this.blocks.some(
+          block =>
+            block.kind === 'survey' &&
+            block.format !== 'none' &&
+            (!block.title?.trim() ||
+              (block.format === 'custom' && !block.definition)),
+        )
+      ) {
+        return 'Give each enabled survey a title and upload a JSON file for each custom survey.'
+      }
+      return ''
+    },
+    factorChoices() {
+      return this.factors.map((factor, value) => ({
+        title: factor.factorName || `Factor ${String.fromCharCode(65 + value)}`,
+        value,
+      }))
     },
     canRemoveFactor() {
       return this.factors.length > 1
@@ -348,6 +426,51 @@ export default {
   },
 
   methods: {
+    surveyCondition(index) {
+      const task = this.blocks
+        .slice(0, index)
+        .findLast(block => block.kind === 'task')
+      return this.factors[task?.factorIndex]?.factorName
+    },
+    blockTitle(block) {
+      if (block.kind === 'task')
+        return this.tasks[block.taskIndex]?.taskName || 'Task'
+      if (block.kind === 'survey') return block.title || 'Survey'
+      return block.kind === 'consent' ? 'Consent' : 'Factors'
+    },
+    moveBlock(index, offset) {
+      const [block] = this.blocks.splice(index, 1)
+      this.blocks.splice(index + offset, 0, block)
+    },
+    addConsent() {
+      this.blocks.unshift({ id: 'consent', kind: 'consent' })
+    },
+    addSurvey() {
+      this.blocks.push({
+        id: newBlockId(),
+        kind: 'survey',
+        title: 'Survey',
+        format: 'none',
+      })
+    },
+    removeBlock(index) {
+      const [block] = this.blocks.splice(index, 1)
+      if (block.kind === 'consent') {
+        this.consentUpload = null
+        this.showConsentPreview = false
+      }
+      if (block.kind === 'task') {
+        // Task references follow the persisted task list, independent of block order.
+        this.tasks.splice(block.taskIndex, 1)
+        for (const taskBlock of this.blocks) {
+          if (
+            taskBlock.kind === 'task' &&
+            taskBlock.taskIndex > block.taskIndex
+          )
+            taskBlock.taskIndex--
+        }
+      }
+    },
     async convertFileToBase64(file) {
       return new Promise((resolve, reject) => {
         const reader = new FileReader()
@@ -365,7 +488,6 @@ export default {
     addTaskFactor(type) {
       const isTask = type === 'task'
       const list = isTask ? this.tasks : this.factors
-      const panels = isTask ? this.expandedTPanels : this.expandedFPanels
 
       list.push(
         isTask
@@ -378,33 +500,39 @@ export default {
             }
           : { factorName: '', factorDescription: '' },
       )
-      panels.push(list.length - 1)
+      if (isTask) {
+        const lastTask = this.blocks.findLastIndex(
+          block => block.kind === 'task',
+        )
+        const position =
+          lastTask === -1
+            ? this.blocks.findIndex(block => block.kind === 'factors')
+            : lastTask + 1
+        this.blocks.splice(position, 0, {
+          id: newBlockId(),
+          kind: 'task',
+          taskIndex: list.length - 1,
+          factorIndex: this.factors.length <= 1 ? 0 : null,
+        })
+      } else {
+        this.expandedFPanels.push(list.length - 1)
+      }
     },
 
-    removeTaskFactor(type) {
-      const list = type === 'task' ? this.tasks : this.factors
-      const panels =
-        type === 'task' ? this.expandedTPanels : this.expandedFPanels
-      const lastIndex = list.length - 1
-
-      list.pop()
-      panels.splice(panels.indexOf(lastIndex), 1)
+    removeFactor() {
+      const lastIndex = this.factors.length - 1
+      this.factors.pop()
+      for (const block of this.blocks) {
+        if (block.kind === 'task' && block.factorIndex === lastIndex)
+          block.factorIndex = null
+      }
+      this.expandedFPanels = this.expandedFPanels.filter(
+        index => index !== lastIndex,
+      )
     },
 
     updateTask(index, updatedTask) {
       this.tasks[index] = { ...updatedTask }
-    },
-
-    toggleTaskPanel(index) {
-      const taskRef = this.taskRefs[index]
-      if (!taskRef?.validateTaskFields?.()) {
-        if (!this.expandedTPanels.includes(index)) {
-          this.expandedTPanels.push(index)
-          this.collapseError = true
-        }
-      } else {
-        this.expandedTPanels = this.expandedTPanels.filter(i => i !== index)
-      }
     },
 
     toggleFactorPanel(index) {
@@ -425,8 +553,8 @@ export default {
     },
 
     closeDialog(action) {
-      if (action === 'task' || action === 'factor') {
-        this.removeTaskFactor(action)
+      if (action === 'factor') {
+        this.removeFactor()
       } else if (action === 'exit') {
         this.exit()
       }
@@ -464,10 +592,21 @@ export default {
 
         // Consent form
         await this.fetchConsentForm(studyID)
-        //Pre Survey form
-        await this.fetchSurveyForm(studyID, 'pre')
-        //Post Survey form
-        await this.fetchSurveyForm(studyID, 'post')
+        if (study.studyFlow) {
+          this.blocks = study.studyFlow
+        } else {
+          this.blocks.splice(
+            2,
+            0,
+            ...this.tasks.map((_, taskIndex) => ({
+              id: newBlockId(),
+              kind: 'task',
+              taskIndex,
+            })),
+          )
+          await this.fetchSurveyForm(studyID, 'pre')
+          await this.fetchSurveyForm(studyID, 'post')
+        }
       } catch (error) {
         console.error('Failed to fetch study details:', error)
       }
@@ -508,7 +647,14 @@ export default {
           const file = new File([response.data], fileName, {
             type: 'application/json',
           })
-          this[`${type}SurveyUpload`] = file
+          Object.assign(
+            this.blocks.find(block => block.id === type),
+            {
+              format: 'custom',
+              filename: file.name,
+              definition: JSON.parse(await file.text()),
+            },
+          )
         }
       } catch (err) {
         if (err.response.status !== 204) {
@@ -526,33 +672,26 @@ export default {
         tasks: this.tasks,
         factors: this.factors,
         studyID: this.studyID,
+        studyFlow: this.blocks,
       }
 
       // Handle base64 encoding of all forms currently uploaded
       if (this.consentUpload) {
         payload.consentFile = await this.convertFileToBase64(this.consentUpload)
       }
-      if (this.preSurveyUpload) {
-        payload.preSurveyFile = await this.convertFileToBase64(
-          this.preSurveyUpload,
-        )
-      }
-      if (this.postSurveyUpload) {
-        payload.postSurveyFile = await this.convertFileToBase64(
-          this.postSurveyUpload,
-        )
-      }
-
       try {
         const path = this.editMode ? `/overwrite_study` : `/create_study`
 
-        const res = await api.post(path, payload)
+        await api.post(path, payload)
 
         this.studySaveStatus('success', 'Study saved successfully!')
         setTimeout(() => this.exit(), 1500)
       } catch (error) {
         console.error('Submit error:', error.response?.data || error.message)
-        this.studySaveStatus('error', 'Study failed to save!')
+        this.studySaveStatus(
+          'error',
+          error.response?.data?.error || 'Study failed to save!',
+        )
       }
     },
   },
@@ -560,6 +699,12 @@ export default {
 </script>
 
 <style scoped>
+.block-handle {
+  cursor: grab;
+}
+.block-handle:active {
+  cursor: grabbing;
+}
 .btn-row {
   display: flex;
   margin-top: 50px;

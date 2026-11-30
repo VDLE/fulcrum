@@ -3,6 +3,7 @@ import io
 import os
 import json
 import tempfile
+import shutil
 import zipfile
 from flask import Blueprint, current_app, request, jsonify, Response, send_file
 from app.utility.sessions import (
@@ -19,7 +20,8 @@ from app.utility.sessions import (
     process_trial_file,
 )
 from app.utility.db_connection import get_db_connection
-from flask_security import auth_required
+from flask_security import auth_required, current_user
+from app.utility.study_flow import read_flow, response_path, validate_trial_bindings, write_json
 
 bp = Blueprint("sessions", __name__)
 
@@ -31,6 +33,7 @@ bp = Blueprint("sessions", __name__)
 def save_participant_session():
     temp_dir = None
     conn = None
+    structured = False
 
     try:
         # Check file input
@@ -59,17 +62,54 @@ def save_participant_session():
         if not participant_session_id or not trials:
             return jsonify({"error": "Invalid session data or no trials found"}), 400
 
-        # Get the original filename (e.g., "1_participant_session.zip")
-        filename = file.filename
+        step = session_data.get("studyFlowStep")
+        structured = step is not None
+        if structured:
+            # Hold the session row until the block commits so upload retries
+            # cannot create a second set of trials for the same tasks.
+            try:
+                study_id = int(study_id)
+            except (TypeError, ValueError):
+                return jsonify(error="Invalid study identifier."), 400
+            if type(step) is not int or any(
+                not isinstance(trial, dict) or type(trial.get("taskID")) is not int
+                for trial in trials
+            ):
+                return jsonify(error="Invalid tracking block."), 400
+            conn = get_db_connection()
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT ps.study_id, ps.current_step_index, ps.status
+                    FROM participant_session ps
+                    WHERE ps.participant_session_id = %s
+                      AND EXISTS (SELECT 1 FROM study_user_role WHERE study_id = ps.study_id AND user_id = %s)
+                    FOR UPDATE
+                    """,
+                    (participant_session_id, current_user.id),
+                )
+                session = cur.fetchone()
+                if session is None or tuple(session) != (study_id, step, "in_progress"):
+                    return jsonify(error="This tracking block is no longer active."), 409
+                if not read_flow(current_app.config["RESULTS_BASE_DIR_PATH"], study_id):
+                    return jsonify(error="This study does not have a configured flow."), 409
+                task_ids = sorted({trial["taskID"] for trial in trials})
+                placeholders = ", ".join(["%s"] * len(task_ids))
+                cur.execute(
+                    f"SELECT COUNT(*) FROM task WHERE study_id = %s AND task_id IN ({placeholders})",
+                    (study_id, *task_ids),
+                )
+                if cur.fetchone()[0] != len(task_ids):
+                    return jsonify(error="A trial refers to a task outside the study."), 400
+                cur.execute(
+                    f"SELECT COUNT(*) FROM trial WHERE participant_session_id = %s AND task_id IN ({placeholders})",
+                    (participant_session_id, *task_ids),
+                )
+                if cur.fetchone()[0]:
+                    return jsonify(message="Tracking block already saved."), 200
 
-        # Extract the base name
-        base_name = "_".join(filename.split("_"))
-
-        # Create a temporary directory
         temp_dir = tempfile.mkdtemp()
-
-        # Generate the path for the zip file using the extracted base name
-        zip_path = os.path.join(temp_dir, f"{base_name}.zip")
+        zip_path = os.path.join(temp_dir, "session_results.zip")
 
         # Save the file to the zip path
         file.save(zip_path)
@@ -91,7 +131,8 @@ def save_participant_session():
 
             try:
                 # Connect to the database
-                conn = get_db_connection()
+                if conn is None:
+                    conn = get_db_connection()
                 with conn.cursor() as cur:
                     # Insert trial data into the database
                     insert_trial = """
@@ -102,7 +143,8 @@ def save_participant_session():
                         insert_trial,
                         (participant_session_id, task_id, factor_id, started_at),
                     )
-                    conn.commit()
+                    if not structured:
+                        conn.commit()
 
                     # Get the inserted trial ID
                     cur.execute("SELECT LAST_INSERT_ID()")
@@ -143,6 +185,7 @@ def save_participant_session():
                                         participant_dir,
                                         trial_folder,
                                         file_name,
+                                        commit=not structured,
                                     )
                                 except ValueError as e:
                                     # Skip unknown filenames (e.g. agent
@@ -168,11 +211,17 @@ def save_participant_session():
                 )
 
             trial_counter += 1
-        os.system(f"rm -rf {temp_dir}")
+        if structured:
+            conn.commit()
         return jsonify({"message": "Participant session saved successfully"}), 200
 
     except Exception as e:
         return jsonify({"error_type": type(e).__name__, "error_message": str(e)}), 500
+    finally:
+        if structured and conn:
+            conn.rollback()
+        if temp_dir:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 # Saves tracked data to server file system, db will have a file path to the CSVs
@@ -645,6 +694,10 @@ def create_participant_session():
 
         # Insert JSON into filesystem
         base_dir = current_app.config.get("RESULTS_BASE_DIR_PATH")
+        try:
+            validate_trial_bindings(read_flow(base_dir, study_id), session_setup_json, cur, study_id)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
         study_dir_path = os.path.join(base_dir, f"{study_id}_study_id")
         session_dir_path = os.path.join(
             study_dir_path, f"{participant_session_id}_participant_session_id"
@@ -704,11 +757,12 @@ def get_session_setup_json():
 
         session_setup_path_query = """
         SELECT
-            session_setup_json_path
-        FROM participant_session
-        WHERE participant_session_id = %s
+            ps.session_setup_json_path, ps.study_id
+        FROM participant_session ps
+        JOIN study_user_role role ON role.study_id = ps.study_id
+        WHERE ps.participant_session_id = %s AND role.user_id = %s
         """
-        cur.execute(session_setup_path_query, (participant_session_id,))
+        cur.execute(session_setup_path_query, (participant_session_id, current_user.id))
         result = cur.fetchone()
         cur.close()
 
@@ -724,6 +778,9 @@ def get_session_setup_json():
         with open(file_path, "r", encoding="utf-8") as f:
             session_setup_json = json.load(f)
 
+        flow = read_flow(current_app.config["RESULTS_BASE_DIR_PATH"], result[1])
+        if flow is not None:
+            session_setup_json["studyFlow"] = flow
         return jsonify(session_setup_json), 200
 
     except Exception as e:
@@ -757,7 +814,7 @@ def overwrite_session_setup_json():
 
         # Need to find the filepath of the existing JSON
         session_setup_filepath_query = """
-        SELECT session_setup_json_path
+        SELECT session_setup_json_path, study_id
         FROM participant_session
         WHERE participant_session_id = %s
         """
@@ -766,7 +823,12 @@ def overwrite_session_setup_json():
 
         if result is None or result[0] is None:
             return jsonify({"error": "Session or JSON path not found"}), 400
-        json_path = result[0]
+        json_path, study_id = result
+        base_dir = current_app.config["RESULTS_BASE_DIR_PATH"]
+        try:
+            validate_trial_bindings(read_flow(base_dir, study_id), new_session_setup_json, cur, study_id)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
 
         # Replacing JSON in filesystem with newest version
         with open(json_path, "w", encoding="utf-8") as f:
@@ -938,17 +1000,25 @@ def update_current_session_step():
 
         # Find current step
         find_step_query = """
-        SELECT current_step_index
-        FROM participant_session
-        WHERE participant_session_id = %s;
+        SELECT ps.current_step_index
+        FROM participant_session ps
+        WHERE ps.participant_session_id = %s
+          AND EXISTS (SELECT 1 FROM study_user_role WHERE study_id = ps.study_id AND user_id = %s)
+        FOR UPDATE;
         """
-        cur.execute(find_step_query, (participant_session_id,))
+        cur.execute(find_step_query, (participant_session_id, current_user.id))
         result = cur.fetchone()
 
         if result is None:
             return jsonify({"error": "Session not found"}), 404
 
         current_step_index = result[0]
+        expected_step = data.get("expected_step")
+        if expected_step is not None and expected_step != current_step_index:
+            # A retried submission can arrive after this step already advanced.
+            conn.rollback()
+            cur.close()
+            return jsonify(current_step_index=current_step_index), 200
         new_step_index = current_step_index + 1
 
         if current_step_index == 0:
@@ -1252,6 +1322,58 @@ def save_facilitator_session_notes():
 
         # 500 means internal error, AKA the database probably broke
         return jsonify({"error_type": error_type, "error_message": error_message}), 500
+
+
+@bp.post("/api/save_study_block_response")
+@auth_required()
+def save_study_block_response():
+    data = request.get_json(silent=True) or {}
+    session_id = data.get("participant_session_id")
+    block_id = data.get("block_id")
+    results = data.get("results")
+    if not session_id or not isinstance(block_id, str) or not isinstance(results, dict):
+        return jsonify(error="Provide a session, survey block, and survey answers."), 400
+    if len(json.dumps(results).encode("utf-8")) > 1024 * 1024:
+        return jsonify(error="Survey answers must be 1 MB or smaller."), 400
+
+    conn = get_db_connection()
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT ps.study_id, ps.status
+            FROM participant_session ps
+            JOIN study_user_role sur ON sur.study_id = ps.study_id
+            WHERE ps.participant_session_id = %s AND sur.user_id = %s
+              AND sur.study_user_role_type_id IN (1, 3)
+            FOR UPDATE
+            """,
+            (session_id, current_user.id),
+        )
+        session = cur.fetchone()
+        if session is None or session[1] != "in_progress":
+            conn.rollback()
+            return jsonify(error="Survey answers can only be saved to an active session."), 409
+        study_id = session[0]
+        base_dir = current_app.config["RESULTS_BASE_DIR_PATH"]
+        blocks = read_flow(base_dir, study_id) or []
+        block = next((value for value in blocks if value["id"] == block_id and value["kind"] == "survey"), None)
+        if block is None or block["format"] == "none":
+            conn.rollback()
+            return jsonify(error="This study has no matching survey block."), 404
+        item_count = {"ueqs": 8, "ueq": 26}.get(block["format"])
+        if item_count and (
+            len(results) != item_count or any(
+                type(results.get(str(number))) is not int or not 1 <= results[str(number)] <= 7
+                for number in range(1, item_count + 1)
+            )
+        ):
+            conn.rollback()
+            return jsonify(error="Answer every item using whole numbers from 1 to 7."), 400
+        try:
+            write_json(response_path(base_dir, study_id, session_id, block_id), results)
+        finally:
+            conn.rollback()
+    return jsonify(message="Survey saved."), 200
 
 
 # Stores the participant's survey results

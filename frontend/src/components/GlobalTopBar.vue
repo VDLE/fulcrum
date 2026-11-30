@@ -149,9 +149,10 @@ export default {
   },
   computed: {
     studyQuery() {
-      return this.$route.name === 'StatsEngine' && this.$route.query.study
-        ? { study: this.$route.query.study }
-        : {}
+      if (this.$route.name !== 'StatsEngine') return {}
+      const query = { ...this.$route.query }
+      delete query.engine
+      return query
     },
     activeEngine() {
       if (this.$route.name !== 'StatsEngine') return null
@@ -296,7 +297,7 @@ export default {
   display: none;
 }
 
-@media (max-width: 480px) {
+@media (max-width: 600px) {
   .fulcrum-home {
     font-size: 1rem;
   }
@@ -323,7 +324,7 @@ export default {
     margin-inline-end: 0.125rem;
   }
 }
-@media (max-width: 380px) {
+@media (max-width: 480px) {
   .engine-label {
     display: none;
   }

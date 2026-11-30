@@ -1,5 +1,5 @@
 <template>
-  <v-main>
+  <div>
     <!-- Facilitator notice -->
     <v-alert type="info" variant="tonal" prominent class="mb-6">
       <strong> Facilitator Use Only</strong>
@@ -134,7 +134,7 @@
         </template>
       </v-card>
     </v-dialog>
-  </v-main>
+  </div>
 </template>
 
 <script>
@@ -231,7 +231,7 @@ export default {
         ) {
           this.startReconnectTimer()
         }
-      } catch (err) {
+      } catch {
         this.isConnected = false
         if (this.begunTracking && !this.attemptingToReconnect) {
           this.startReconnectTimer()
@@ -305,15 +305,14 @@ export default {
         await this.fetchResults()
         await this.saveResults()
         // Best-effort: tell the local agent to drop its local ZIP copy.
-        // Not awaited as a hard dependency. If it 500s or networks out,
-        // we still consider the session saved successfully.
-        this.cleanupLocalResults().catch(err =>
+        // Finish cleanup before another tracking block can reuse this session ID.
+        await this.cleanupLocalResults().catch(err =>
           console.warn('Local cleanup failed (non-fatal):', err),
         )
         await this.shutdownTrackingTool()
         clearInterval(this.timerInterval)
         clearInterval(this.pingInterval)
-      } catch (err) {
+      } catch {
         this.wrapUpFailed = true
         this.wrapUpDialogVisible = true
         clearInterval(this.pingInterval)
@@ -451,7 +450,7 @@ export default {
       await axios.post(
         'http://127.0.0.1:5001/cleanup_session_results',
         {},
-        { withCredentials: true },
+        { withCredentials: true, timeout: 5000 },
       )
     },
 
