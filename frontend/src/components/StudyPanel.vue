@@ -285,6 +285,8 @@
                   {
                     ueqs: 'UEQ-S CSV',
                     ueq: 'UEQ CSV',
+                    sus: 'SUS CSV',
+                    likert: 'Likert CSV',
                     custom: 'Custom surveys JSON',
                   }[format]
                 "

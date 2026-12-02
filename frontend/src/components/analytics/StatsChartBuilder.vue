@@ -10,7 +10,12 @@ import {
 import { useTheme } from 'vuetify'
 import ChartColorPicker from './ChartColorPicker.vue'
 import ChartTypeSelect from './ChartTypeSelect.vue'
-import { pointColor, supportsPointColors } from '@/utility/pointColors'
+import {
+  paletteColor,
+  paletteSize,
+  pointColor,
+  supportsPointColors,
+} from '@/utility/pointColors'
 import StatsChartCanvas from './StatsChartCanvas.vue'
 import { aggregations, buildChart, chartTypes } from '@/utility/statsChart'
 
@@ -19,7 +24,7 @@ const props = defineProps({
   outcome: { type: Number, default: null },
   group: { type: Number, default: null },
 })
-const emit = defineEmits(['download-csv'])
+const emit = defineEmits(['download-csv', 'download-python'])
 
 const plot = ref(null)
 const configuration = ref(null)
@@ -273,6 +278,32 @@ function exportPoints() {
   ])
 }
 
+function exportPython() {
+  // Export the applied chart, including undo and color edits. Pending form
+  // changes are only included after the user generates the chart again.
+  const model = chart.value
+  const { type, title, xLabel, yLabel, points, regression, settings } = model
+  emit('download-python', {
+    type,
+    title,
+    xLabel,
+    yLabel,
+    points: points.map((point, index) => ({
+      ...point,
+      color: pointColor(model, index, false),
+    })),
+    regression,
+    lineColor: model.lineColor || paletteColor(0, false),
+    regressionColor: model.regressionColor || '#ae4a24',
+    axes: settings.axes,
+    legend: settings.legend,
+    groupLegend:
+      ['bar', 'box'].includes(type) &&
+      points.length > 1 &&
+      points.length <= paletteSize,
+  })
+}
+
 const display = value =>
   value === null
     ? 'Unavailable'
@@ -435,6 +466,9 @@ defineExpose({ useSelection, focusConfiguration })
         <v-btn variant="outlined" @click="plot.download()"
           >Download chart PNG</v-btn
         >
+        <v-btn variant="outlined" @click="exportPython">
+          Download chart Python script
+        </v-btn>
       </div>
       <p class="text-body-2 text-medium-emphasis">
         {{ chart.excluded }} of {{ dataset.rows.length }} rows excluded

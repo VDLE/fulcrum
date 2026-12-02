@@ -5,6 +5,16 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 BLOCK_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
+RATING_SURVEYS = {"ueqs": ("UEQ-S", 8, 7), "ueq": ("UEQ", 26, 7),
+                  "sus": ("SUS", 10, 5), "likert": ("Likert", None, 5)}
+
+
+def rating_spec(block):
+    """Return the name, required item count, and maximum response for a survey."""
+    spec = RATING_SURVEYS.get(block["format"])
+    if block["format"] == "likert":
+        return spec[0], len(block["likertItems"]), spec[2]
+    return spec
 
 
 def validate_flow(flow, task_count, consent_attached, factor_count=None):
@@ -42,7 +52,7 @@ def validate_flow(flow, task_count, consent_attached, factor_count=None):
                     raise ValueError("Assign a configured factor to each task.")
         elif kind == "survey":
             form_type = block.get("format")
-            if form_type not in ("none", "custom", "ueqs", "ueq"):
+            if form_type not in ("none", "custom", *RATING_SURVEYS):
                 raise ValueError("Select a supported survey type.")
             title = block.get("title")
             if form_type != "none" and (
@@ -53,6 +63,19 @@ def validate_flow(flow, task_count, consent_attached, factor_count=None):
                 form = block.get("definition")
                 if not isinstance(form, dict) or not isinstance(form.get("elements"), list):
                     raise ValueError("Each custom survey requires a questionnaire JSON file.")
+            if form_type == "likert":
+                items = block.get("likertItems")
+                if not isinstance(items, list) or not 1 <= len(items) <= 50 or any(
+                    not isinstance(item, dict)
+                    or not isinstance(item.get("text"), str)
+                    or not 1 <= len(item["text"].strip()) <= 500
+                    or type(item.get("reverse")) is not bool
+                    for item in items
+                ):
+                    raise ValueError("Each Likert survey needs 1 to 50 statements of up to 500 characters.")
+                composite = block.get("likertComposite", False)
+                if type(composite) is not bool or (composite and len(items) < 2):
+                    raise ValueError("A Likert composite requires at least two statements.")
         elif kind not in ("consent", "factors"):
             raise ValueError("Unknown study block.")
     if sorted(tasks) != list(range(task_count)):

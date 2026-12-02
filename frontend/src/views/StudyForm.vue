@@ -392,6 +392,16 @@ export default {
       ) {
         return 'Give each enabled survey a title and upload a JSON file for each custom survey.'
       }
+      if (
+        this.blocks.some(
+          block =>
+            block.kind === 'survey' &&
+            block.format === 'likert' &&
+            (!block.likertItems?.length ||
+              block.likertItems.some(item => !item.text?.trim())),
+        )
+      )
+        return 'Enter a statement for each Likert item before saving.'
       return ''
     },
     factorChoices() {

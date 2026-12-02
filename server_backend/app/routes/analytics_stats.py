@@ -1,13 +1,82 @@
+from inspect import getsource
+from io import BytesIO
+from json import loads
 from math import isfinite
 
-from flask import Blueprint, jsonify, request
+import polars as pl
+from flask import Blueprint, Response, jsonify, request, send_file
 
+from app.utility.analytics import stats_engine
 from app.utility.analytics.stats_engine import (
     describe, independent_ttest, linear_fit, one_way_anova, paired_ttest,
 )
 
 
 bp = Blueprint("analytics_stats", __name__)
+
+
+@bp.get("/api/stats/python-methods")
+def python_methods():
+    """Supply the same calculation functions that power the live Stats Engine."""
+    # Include the helpers these functions call. The browser adds the inputs
+    # and script entry point, so the completed export runs without Fulcrum.
+    methods = (
+        stats_engine._numeric_values, stats_engine._modes, describe,
+        stats_engine._sample, stats_engine._pairs, stats_engine._finite,
+        stats_engine._t_result, independent_ttest, paired_ttest, one_way_anova,
+    )
+    imports = (
+        "from collections import Counter\n"
+        "from math import isfinite, isnan, sqrt\n"
+        "from statistics import mean, median, quantiles, variance"
+    )
+    source = "\n\n\n".join([imports, *(getsource(method).strip() for method in methods)])
+    return Response(source, mimetype="text/x-python")
+
+
+@bp.post("/api/stats/export/parquet")
+def export_parquet():
+    """Encode the current analysis table without saving a dataset on the server."""
+    max_bytes = 32 * 1024 * 1024
+    if not request.is_json:
+        return jsonify(error="Send the export table as JSON."), 415
+    raw = request.stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        return jsonify(error="The export is too large for the Parquet service."), 413
+
+    # The browser sends a schema so blank columns and sparse statistical results
+    # retain their intended types, even when every value in a column is missing.
+    types = {
+        "text": pl.String,
+        "number": pl.Float64,
+        "count": pl.Int64,
+        "numbers": pl.List(pl.Float64),
+    }
+    try:
+        payload = loads(raw)
+        fields = payload["fields"]
+        rows = payload["rows"]
+        if not isinstance(fields, list) or not fields or not isinstance(rows, list):
+            raise ValueError
+        schema = [(field["name"], types[field["type"]]) for field in fields]
+        names = [name for name, _ in schema]
+        if not all(isinstance(name, str) and name.strip() for name in names):
+            raise ValueError
+        if len(set(names)) != len(names) or not 1 <= len(rows) <= 50_001:
+            raise ValueError
+        if any(not isinstance(row, list) or len(row) != len(schema) for row in rows):
+            raise ValueError
+        frame = pl.DataFrame(rows, schema=schema, orient="row")
+    except (
+        KeyError, TypeError, ValueError, OverflowError, RecursionError,
+        pl.exceptions.PolarsError,
+    ):
+        return jsonify(error="Invalid table or column types for Parquet export."), 400
+
+    output = BytesIO()
+    frame.write_parquet(output)
+    output.seek(0)
+    return send_file(output, mimetype="application/vnd.apache.parquet")
 
 
 @bp.post("/api/stats/describe")

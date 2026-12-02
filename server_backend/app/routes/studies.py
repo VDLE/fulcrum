@@ -27,7 +27,7 @@ from flask_security import auth_required
 from flask_login import current_user
 
 
-from app.utility.study_flow import flow_path, read_flow, response_path, validate_flow, write_json
+from app.utility.study_flow import RATING_SURVEYS, flow_path, rating_spec, read_flow, response_path, validate_flow, write_json
 
 bp = Blueprint("studies", __name__)
 
@@ -822,7 +822,7 @@ def load_study():
 @bp.get("/api/studies/<int:study_id>/survey-export/<form_type>")
 @auth_required()
 def export_study_flow_surveys(study_id, form_type):
-    if form_type not in ("ueqs", "ueq", "custom"):
+    if form_type != "custom" and form_type not in RATING_SURVEYS:
         return jsonify(error="Unknown survey type."), 400
     with get_db_connection().cursor() as cur:
         cur.execute(
@@ -869,14 +869,14 @@ def export_study_flow_surveys(study_id, form_type):
                 answers = json.loads(file.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 continue
-            responses.append({
+            responses.append((block, {
                 "participant_id": f"P-{participant_id}" if participant_id is not None else f"S-{session_id}",
                 "condition": f"{index}. {factor or block['title']}",
                 "factor": factor,
                 "survey": block["title"],
                 "session_id": session_id,
                 "answers": answers,
-            })
+            }))
     if not responses:
         return jsonify(error="No responses from completed, valid sessions for this survey type."), 404
 
@@ -886,21 +886,32 @@ def export_study_flow_surveys(study_id, form_type):
         return value
 
     if form_type == "custom":
-        content = json.dumps(responses, ensure_ascii=False, indent=2)
+        content = json.dumps([response for _, response in responses], ensure_ascii=False, indent=2)
         extension, mimetype = "json", "application/json"
     else:
         output = io.StringIO(newline="")
         writer = csv.writer(output)
-        writer.writerow(["participant_id", "condition", "questionnaire", "item_number", "position_1_to_7", "factor", "survey"])
-        questionnaire, count = ("UEQ-S", 8) if form_type == "ueqs" else ("UEQ", 26)
+        _, _, maximum = RATING_SURVEYS[form_type]
+        headers = ["participant_id", "condition", "questionnaire", "item_number",
+                   f"position_1_to_{maximum}", "factor", "survey"]
+        if form_type == "likert":
+            headers.extend(["item_text", "reverse_scored", "composite"])
+        writer.writerow(headers)
         seen = set()
-        for response in responses:
+        for block, response in responses:
+            questionnaire, count, _ = rating_spec(block)
             for number in range(1, count + 1):
                 key = (response["participant_id"], response["condition"], number)
                 if key in seen:
                     return jsonify(error="A participant has multiple responses for the same survey block."), 409
                 seen.add(key)
-                writer.writerow([*key[:2], questionnaire, number, response["answers"][str(number)], spreadsheet_text(response["factor"]), spreadsheet_text(response["survey"])])
+                row = [*key[:2], questionnaire, number, response["answers"].get(str(number)),
+                       spreadsheet_text(response["factor"]), spreadsheet_text(response["survey"])]
+                if form_type == "likert":
+                    item = block["likertItems"][number - 1]
+                    row.extend([spreadsheet_text(item["text"].strip()), int(item["reverse"]),
+                                int(block.get("likertComposite", False))])
+                writer.writerow(row)
         content = output.getvalue()
         extension, mimetype = "csv", "text/csv"
     response = Response(content, mimetype=mimetype)

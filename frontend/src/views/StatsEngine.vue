@@ -15,8 +15,17 @@ import api from '@/axiosInstance'
 import StudySelector from '@/components/analytics/StudySelector.vue'
 import StatsChartBuilder from '@/components/analytics/StatsChartBuilder.vue'
 import { numericCell } from '@/utility/statsChart'
+import {
+  chartPythonScript,
+  statisticsPythonScript,
+} from '@/utility/pythonExport'
 import StatsSummaryChart from '@/components/analytics/StatsSummaryChart.vue'
 import UeqAnalysis from '@/components/analytics/UeqAnalysis.vue'
+import RatingQuestionnaireAnalysis from '@/components/analytics/RatingQuestionnaireAnalysis.vue'
+import {
+  readRatingQuestionnaire,
+  surveyNames,
+} from '@/utility/ratingQuestionnaires'
 import {
   dimensionForItem,
   readQuestionnaire,
@@ -63,7 +72,7 @@ let calculationRequest
 const studyDataOptions = computed(() => [
   { title: 'Trial durations', value: 'trials' },
   ...surveyKinds.value.map(value => ({
-    title: value === 'ueqs' ? 'UEQ-S responses' : 'UEQ responses',
+    title: `${surveyNames[value]} responses`,
     value,
   })),
 ])
@@ -73,13 +82,20 @@ const draft = shallowRef(null)
 const dataset = shallowRef(null)
 function readQuestionnaireTable(table) {
   try {
-    return { data: table ? readQuestionnaire(table) : null }
+    return {
+      data: table
+        ? (readRatingQuestionnaire(table) ?? readQuestionnaire(table))
+        : null,
+    }
   } catch (err) {
     return { error: err.message }
   }
 }
 const questionnaire = computed(() => readQuestionnaireTable(dataset.value))
 const draftQuestionnaire = computed(() => readQuestionnaireTable(draft.value))
+const ratingQuestionnaire = computed(() =>
+  questionnaire.value.data?.format ? questionnaire.value.data : null,
+)
 const experimentTable = computed(() =>
   ['csv', 'paste'].includes(source.value) && !questionnaire.value.data
     ? dataset.value
@@ -96,7 +112,16 @@ const test = ref(null)
 const pairFirst = ref(null)
 const pairSecond = ref(null)
 const result = ref(null)
+let statisticsInputs
+const exportingStatistics = ref(false)
 const error = ref('')
+const exportError = ref('')
+const exporting = ref(false)
+const exportFormats = [
+  ['csv', 'CSV'],
+  ['parquet', 'Parquet'],
+  ['json', 'JSON'],
+]
 const pending = ref(false)
 const reading = ref(false)
 const formatNumber = new Intl.NumberFormat(undefined, {
@@ -130,6 +155,22 @@ const comparisonMeasures = [
 ]
 
 const chartDataset = computed(() => {
+  const ratings = ratingQuestionnaire.value
+  if (ratings) {
+    if (ratings.format === 'likert') return null
+    // Chart one score per complete SUS response, instead of the raw 1–5 items.
+    const rows = [...ratings.conditions].flatMap(([condition, group]) =>
+      group.scores.flatMap(({ participant, score }) =>
+        score === null ? [] : [[participant, condition, String(score)]],
+      ),
+    )
+    if (!rows.length) return null
+    return {
+      name: dataset.value.name,
+      fields: tableFields(['Participant', 'Condition', 'SUS score'], rows),
+      rows,
+    }
+  }
   if (source.value !== 'manual') return dataset.value
   const cells = values.value.split(/[\s,]+/).filter(Boolean)
   if (
@@ -170,6 +211,12 @@ async function showChart() {
     source.value === 'manual' ? 0 : outcome.value,
     group.value,
   )
+}
+
+async function showSusChart() {
+  await setWorkspace('charts')
+  await nextTick()
+  chartBuilder.value?.useSelection(2, 1)
 }
 
 const numericFields = computed(
@@ -263,6 +310,7 @@ watch([outcome, group], () => {
   test.value = null
 })
 watch([values, outcome, group, test, pairFirst, pairSecond], () => {
+  calculationRequest?.abort()
   result.value = null
   error.value = ''
 })
@@ -533,9 +581,11 @@ watch(
 
     reset()
     source.value = 'study'
-    const requestedKind = ['trials', 'ueq', 'ueqs'].includes(requestedDataset)
-      ? requestedDataset
-      : null
+    const requestedKind =
+      requestedDataset === 'trials' ||
+      Object.hasOwn(surveyNames, requestedDataset)
+        ? requestedDataset
+        : null
     surveyKinds.value =
       requestedKind && requestedKind !== 'trials' ? [requestedKind] : []
     studyKind.value = requestedKind ?? 'trials'
@@ -556,7 +606,7 @@ watch(
             .filter(
               block =>
                 block.kind === 'survey' &&
-                ['ueqs', 'ueq'].includes(block.format),
+                Object.hasOwn(surveyNames, block.format),
             )
             .map(block => block.format),
         ]),
@@ -628,6 +678,21 @@ async function calculate() {
         test: test.value,
         ...(test.value === 'paired' ? { pairs: paired.value.pairs } : {}),
       }
+  // Keep the metadata and prepared inputs from the same calculation so an
+  // exported script can reproduce the displayed result independently.
+  const metadata = {
+    name: manual ? 'Manual sample' : dataset.value.name,
+    outcome: manual ? 'Value' : dataset.value.fields[outcome.value].title,
+    grouping:
+      group.value === null ? '' : dataset.value.fields[group.value].title,
+    labels: manual ? ['All values'] : [...samples.keys()],
+    comparisonLabels:
+      test.value === 'paired'
+        ? [pairFirst.value, pairSecond.value]
+        : [...samples.keys()],
+    test: tests.value.find(option => option.value === test.value)?.title,
+    skipped: manual ? 0 : skipped,
+  }
   const request = new AbortController()
   calculationRequest = request
   const { signal } = request
@@ -648,20 +713,11 @@ async function calculate() {
       throw new Error(
         data.error || 'The stats service could not calculate results.',
       )
+    statisticsInputs = { inputs: payload, metadata }
     result.value = {
-      name: manual ? 'Manual sample' : dataset.value.name,
-      outcome: manual ? 'Value' : dataset.value.fields[outcome.value].title,
-      grouping:
-        group.value === null ? '' : dataset.value.fields[group.value].title,
-      labels: manual ? ['All values'] : [...samples.keys()],
+      ...metadata,
       summaries: manual ? [data] : data.summaries,
       comparison: data.comparison,
-      comparisonLabels:
-        test.value === 'paired'
-          ? [pairFirst.value, pairSecond.value]
-          : [...samples.keys()],
-      test: tests.value.find(option => option.value === test.value)?.title,
-      skipped: manual ? 0 : skipped,
     }
   } catch (err) {
     if (!signal.aborted) error.value = err.message
@@ -674,14 +730,20 @@ async function calculate() {
 }
 
 function downloadCsv(name, rows) {
-  const blob = new Blob(
-    [
-      Papa.unparse(rows, {
-        escapeFormulae: true,
-      }),
-    ],
-    { type: 'text/csv;charset=utf-8' },
+  downloadBlob(
+    name,
+    new Blob(
+      [
+        Papa.unparse(rows, {
+          escapeFormulae: true,
+        }),
+      ],
+      { type: 'text/csv;charset=utf-8' },
+    ),
   )
+}
+
+function downloadBlob(name, blob) {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -690,12 +752,101 @@ function downloadCsv(name, rows) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function exportData(table = dataset.value) {
+function downloadPython(name, script) {
+  downloadBlob(
+    name,
+    new Blob([script], { type: 'text/x-python;charset=utf-8' }),
+  )
+}
+
+function exportChartPython(model) {
+  downloadPython('fulcrum-chart.py', chartPythonScript(model))
+}
+
+async function exportStatisticsPython() {
+  if (exportingStatistics.value) return
+  const analysis = statisticsInputs
+  exportError.value = ''
+  exportingStatistics.value = true
+  try {
+    const response = await fetch('/api/stats/python-methods')
+    if (
+      !response.ok ||
+      !response.headers.get('content-type')?.includes('text/x-python')
+    )
+      throw new Error('The Python export service is unavailable.')
+    downloadPython(
+      'fulcrum-statistics.py',
+      statisticsPythonScript(analysis, await response.text()),
+    )
+  } catch (err) {
+    exportError.value = err.message
+  } finally {
+    exportingStatistics.value = false
+  }
+}
+
+function downloadJson(name, data) {
+  downloadBlob(
+    name,
+    new Blob([JSON.stringify(data, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    }),
+  )
+}
+
+async function downloadParquet(name, fields, rows) {
+  exporting.value = true
+  try {
+    // The browser sends the current table with its types. Flask uses Polars to
+    // encode the file in memory and returns the bytes for a browser download.
+    const response = await fetch('/api/stats/export/parquet', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields, rows }),
+    })
+    if (!response.ok) {
+      const details = await response.json().catch(() => null)
+      throw new Error(details?.error || 'Parquet export failed. Try again.')
+    }
+    if (
+      !response.headers
+        .get('content-type')
+        ?.includes('application/vnd.apache.parquet')
+    )
+      throw new Error('The Parquet export service is unavailable.')
+    downloadBlob(name, await response.blob())
+  } catch (err) {
+    exportError.value = err.message
+  } finally {
+    exporting.value = false
+  }
+}
+
+function exportData(table = dataset.value, format = 'csv') {
+  exportError.value = ''
   const name =
     source.value === 'study'
-      ? `fulcrum-study-${props.studyId}-${studyKind.value === 'trials' ? 'analysis' : studyKind.value}.csv`
-      : 'fulcrum-dataset.csv'
-  downloadCsv(name, [table.fields.map(field => field.title), ...table.rows])
+      ? `fulcrum-study-${props.studyId}-${studyKind.value === 'trials' ? 'analysis' : studyKind.value}.${format}`
+      : `fulcrum-dataset.${format}`
+  if (format === 'csv') {
+    downloadCsv(name, [table.fields.map(field => field.title), ...table.rows])
+    return
+  }
+
+  // Reuse the importer's column types. Mixed columns keep their original
+  // strings, and empty cells become nulls in the typed exports.
+  const fields = table.fields.map(field => ({
+    name: field.title,
+    type: field.type === 'Numeric' ? 'number' : 'text',
+  }))
+  const rows = table.rows.map(row =>
+    row.map((cell, index) =>
+      fields[index].type === 'number' ? numericCell(cell) : cell || null,
+    ),
+  )
+  if (format === 'json') downloadJson(name, { name: table.name, fields, rows })
+  else return downloadParquet(name, fields, rows)
 }
 
 function downloadUeqTemplate() {
@@ -704,7 +855,14 @@ function downloadUeqTemplate() {
   ])
 }
 
-function exportStats() {
+function exportStats(format = 'csv') {
+  exportError.value = ''
+  const filename = `fulcrum-statistics.${format}`
+  // JSON keeps the full result object, including group labels and modes.
+  if (format === 'json') {
+    downloadJson(filename, result.value)
+    return
+  }
   const {
     name,
     outcome,
@@ -720,25 +878,25 @@ function exportStats() {
     ([key]) => comparison && key in comparison,
   )
   const metadata = ['Dataset', 'Outcome', 'Group field', 'Excluded rows']
+  const headers = [
+    ...metadata,
+    'Group',
+    ...measures.map(([, label]) => label),
+    'Test',
+    ...columns.map(([, label]) => label),
+  ]
+  // CSV and Parquet share a flat layout with one row per group and an
+  // optional comparison row. Parquet stores modes as lists and blanks as nulls.
   const rows = [
-    [
-      ...metadata,
-      'Group',
-      ...measures.map(([, label]) => label),
-      'Test',
-      ...columns.map(([, label]) => label),
-    ],
     ...summaries.map((summary, index) => [
       name,
       outcome,
       grouping,
       skipped,
       labels[index],
-      ...measures.map(([key]) =>
-        Array.isArray(summary[key]) ? summary[key].join(', ') : summary[key],
-      ),
-      '',
-      ...columns.map(() => ''),
+      ...measures.map(([key]) => summary[key]),
+      null,
+      ...columns.map(() => null),
     ]),
   ]
   if (comparison)
@@ -748,11 +906,39 @@ function exportStats() {
       grouping,
       skipped,
       comparisonLabels.join(' vs '),
-      ...measures.map(() => ''),
+      ...measures.map(() => null),
       test,
       ...columns.map(([key]) => comparison[key]),
     ])
-  downloadCsv('fulcrum-statistics.csv', rows)
+  if (format === 'csv') {
+    downloadCsv(filename, [
+      headers,
+      ...rows.map(row =>
+        row.map(cell => (Array.isArray(cell) ? cell.join(', ') : cell)),
+      ),
+    ])
+    return
+  }
+  const types = [
+    'text',
+    'text',
+    'text',
+    'count',
+    'text',
+    ...measures.map(
+      ([key]) => ({ n: 'count', mode: 'numbers' })[key] ?? 'number',
+    ),
+    'text',
+    ...columns.map(([key]) => (key === 'pairs' ? 'count' : 'number')),
+  ]
+  return downloadParquet(
+    filename,
+    headers.map((name, index) => ({
+      name,
+      type: types[index],
+    })),
+    rows,
+  )
 }
 </script>
 
@@ -810,6 +996,10 @@ function exportStats() {
         </v-btn>
       </div>
     </section>
+
+    <v-alert v-if="exportError" type="error" variant="tonal" class="mb-4">
+      {{ exportError }}
+    </v-alert>
 
     <v-card variant="outlined" class="pa-5">
       <form v-if="source === 'manual'" @submit.prevent="submitManual">
@@ -933,7 +1123,22 @@ function exportStats() {
             {{ dataset.rows.length }} rows · {{ dataset.fields.length }} columns
           </p>
         </div>
-        <v-btn variant="outlined" @click="exportData()">
+        <v-menu v-if="experimentTable">
+          <template #activator="{ props: menuProps }">
+            <v-btn v-bind="menuProps" variant="outlined" :loading="exporting">
+              Download experiment data
+            </v-btn>
+          </template>
+          <v-list>
+            <v-list-item
+              v-for="[format, label] in exportFormats"
+              :key="format"
+              :title="label"
+              @click="exportData(dataset, format)"
+            />
+          </v-list>
+        </v-menu>
+        <v-btn v-else variant="outlined" @click="exportData()">
           {{
             source === 'study' ? 'Download analysis CSV' : 'Download data CSV'
           }}
@@ -1022,9 +1227,10 @@ function exportStats() {
       v-show="workspace === 'charts'"
       ref="chartBuilder"
       :dataset="chartDataset"
-      :outcome="outcome"
-      :group="group"
+      :outcome="ratingQuestionnaire ? 2 : outcome"
+      :group="ratingQuestionnaire ? 1 : group"
       @download-csv="downloadCsv"
+      @download-python="exportChartPython"
     />
     <p
       v-else-if="workspace === 'charts' && source === 'manual'"
@@ -1033,6 +1239,28 @@ function exportStats() {
       Enter a sample of finite numbers to configure a chart.
     </p>
 
+    <v-card
+      v-if="workspace === 'charts' && ratingQuestionnaire?.format === 'likert'"
+      variant="outlined"
+      class="pa-5 mt-5"
+    >
+      <RatingQuestionnaireAnalysis
+        :questionnaire="ratingQuestionnaire"
+        charts
+      />
+    </v-card>
+    <v-alert
+      v-if="
+        workspace === 'charts' &&
+        ratingQuestionnaire?.format === 'sus' &&
+        !chartDataset
+      "
+      type="info"
+      variant="tonal"
+      class="mt-5"
+    >
+      At least one complete SUS response is required to chart scores.
+    </v-alert>
     <v-alert
       v-if="workspace === 'stats' && questionnaire.error"
       type="warning"
@@ -1050,7 +1278,20 @@ function exportStats() {
       <h2 ref="analysisHeading" tabindex="-1" class="text-h6 mb-3">
         {{ questionnaire.data.instrument.name }} responses
       </h2>
+      <v-btn
+        v-if="ratingQuestionnaire?.format === 'sus' && chartDataset"
+        variant="outlined"
+        class="mb-3"
+        @click="showSusChart"
+      >
+        Visualize SUS scores
+      </v-btn>
+      <RatingQuestionnaireAnalysis
+        v-if="ratingQuestionnaire"
+        :questionnaire="ratingQuestionnaire"
+      />
       <UeqAnalysis
+        v-else
         :dataset="dataset"
         :questionnaire="questionnaire.data"
         @edit="editResponse"
@@ -1207,9 +1448,31 @@ function exportStats() {
         <v-btn v-if="chartDataset" variant="outlined" @click="showChart"
           >Visualize selection</v-btn
         >
-        <v-btn variant="outlined" @click="exportStats"
+        <v-menu v-if="experimentTable">
+          <template #activator="{ props: menuProps }">
+            <v-btn v-bind="menuProps" variant="outlined" :loading="exporting">
+              Download statistics
+            </v-btn>
+          </template>
+          <v-list>
+            <v-list-item
+              v-for="[format, label] in exportFormats"
+              :key="format"
+              :title="label"
+              @click="exportStats(format)"
+            />
+          </v-list>
+        </v-menu>
+        <v-btn v-else variant="outlined" @click="exportStats()"
           >Download statistics CSV</v-btn
         >
+        <v-btn
+          variant="outlined"
+          :loading="exportingStatistics"
+          @click="exportStatisticsPython"
+        >
+          Download statistics Python script
+        </v-btn>
       </div>
       <v-table>
         <thead v-if="result.grouping">

@@ -164,6 +164,7 @@ export default {
 
   setup() {
     const router = useRouter()
+import { ratingForm } from '@/utility/ratingQuestionnaires'
     const exit = () => {
       router.push({ name: 'UserStudies' })
     }
@@ -250,6 +251,7 @@ export default {
       studyStore.setDrawerStudyID(this.sessionJson.study_id)
       studyStore.clearSessionID()
       await this.$nextTick()
+      if (['sus', 'likert'].includes(block.format)) return ratingForm(block)
       this.$refs.completionHeading?.focus()
     },
 

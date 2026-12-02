@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import Questionnaire from '@/components/Questionnaire.vue'
 import api from '@/axiosInstance'
 import { questionnaireForm } from '@/utility/ueq'
+import { ratingForm } from '@/utility/ratingQuestionnaires'
 
 const block = defineModel({ type: Object, required: true })
 const preview = ref(false)
@@ -13,6 +14,8 @@ const formats = [
   { title: 'Custom JSON', value: 'custom' },
   { title: 'UEQ-S (8 items)', value: 'ueqs' },
   { title: 'UEQ (26 items)', value: 'ueq' },
+  { title: 'System Usability Scale (SUS)', value: 'sus' },
+  { title: 'Likert (five-point agreement)', value: 'likert' },
 ]
 const form = computed(() =>
   block.value.format === 'custom'
@@ -22,8 +25,35 @@ const form = computed(() =>
       }
     : ['ueqs', 'ueq'].includes(block.value.format)
       ? questionnaireForm(block.value.format, block.value.title)
-      : null,
+      : ['sus', 'likert'].includes(block.value.format)
+        ? ratingForm(block.value)
+        : null,
 )
+
+const newItem = () => ({ text: '', reverse: false })
+
+function selectFormat(format) {
+  const next = { ...block.value, format }
+  if (format === 'likert' && !next.likertItems?.length)
+    next.likertItems = [newItem()]
+  block.value = next
+}
+
+function changeItems(items) {
+  block.value = {
+    ...block.value,
+    likertItems: items,
+    likertComposite: items.length >= 2 && Boolean(block.value.likertComposite),
+  }
+}
+
+function editItem(index, change) {
+  changeItems(
+    block.value.likertItems.map((item, i) =>
+      i === index ? { ...item, ...change } : item,
+    ),
+  )
+}
 
 async function upload(selection) {
   const file = Array.isArray(selection) ? selection[0] : selection
@@ -58,7 +88,7 @@ async function upload(selection) {
     :items="formats"
     :disabled="pending"
     label="Survey type"
-    @update:model-value="block = { ...block, format: $event }"
+    @update:model-value="selectFormat"
   />
   <template v-if="block.format === 'custom'">
     <v-file-input
@@ -71,6 +101,44 @@ async function upload(selection) {
       Selected file · {{ block.filename }}
     </p>
     <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
+  </template>
+  <template v-if="block.format === 'likert'">
+    <v-checkbox
+      :model-value="Boolean(block.likertComposite)"
+      :disabled="block.likertItems.length < 2"
+      label="Score these statements together as one scale"
+      hint="Enable when the statements measure the same construct."
+      persistent-hint
+      @update:model-value="block = { ...block, likertComposite: $event }"
+    />
+    <div v-for="(item, index) in block.likertItems" :key="index" class="mb-3">
+      <v-text-field
+        :model-value="item.text"
+        :label="`Statement ${index + 1}`"
+        maxlength="500"
+        @update:model-value="editItem(index, { text: $event })"
+      />
+      <v-checkbox
+        v-if="block.likertComposite"
+        :model-value="item.reverse"
+        label="Reverse-score this statement"
+        hide-details
+        @update:model-value="editItem(index, { reverse: $event })"
+      />
+      <v-btn
+        v-if="block.likertItems.length > 1"
+        variant="text"
+        :aria-label="`Remove statement ${index + 1}`"
+        @click="changeItems(block.likertItems.filter((_, i) => i !== index))"
+        >Remove statement</v-btn
+      >
+    </div>
+    <v-btn
+      variant="text"
+      :disabled="block.likertItems.length >= 50"
+      @click="changeItems([...block.likertItems, newItem()])"
+      >Add statement</v-btn
+    >
   </template>
   <v-btn v-if="form" variant="outlined" @click="preview = true"
     >Preview survey</v-btn

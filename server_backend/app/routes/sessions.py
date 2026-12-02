@@ -21,7 +21,7 @@ from app.utility.sessions import (
 )
 from app.utility.db_connection import get_db_connection
 from flask_security import auth_required, current_user
-from app.utility.study_flow import read_flow, response_path, validate_trial_bindings, write_json
+from app.utility.study_flow import rating_spec, read_flow, response_path, validate_trial_bindings, write_json
 
 bp = Blueprint("sessions", __name__)
 
@@ -1360,15 +1360,16 @@ def save_study_block_response():
         if block is None or block["format"] == "none":
             conn.rollback()
             return jsonify(error="This study has no matching survey block."), 404
-        item_count = {"ueqs": 8, "ueq": 26}.get(block["format"])
-        if item_count and (
-            len(results) != item_count or any(
-                type(results.get(str(number))) is not int or not 1 <= results[str(number)] <= 7
+        spec = rating_spec(block)
+        if spec:
+            _, item_count, maximum = spec
+            if len(results) != item_count or any(
+                type(results.get(str(number))) is not int
+                or not 1 <= results[str(number)] <= maximum
                 for number in range(1, item_count + 1)
-            )
-        ):
-            conn.rollback()
-            return jsonify(error="Answer every item using whole numbers from 1 to 7."), 400
+            ):
+                conn.rollback()
+                return jsonify(error=f"Answer every item using whole numbers from 1 to {maximum}."), 400
         try:
             write_json(response_path(base_dir, study_id, session_id, block_id), results)
         finally:
