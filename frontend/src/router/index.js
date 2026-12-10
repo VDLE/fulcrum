@@ -14,6 +14,13 @@ import { pingServer } from '@/utility/ping'
 import UserProfile from '../views/UserProfile.vue'
 import AboutPage from '../views/AboutPage.vue'
 
+const workspaceProps = route => ({
+  studyId:
+    typeof route.query.study === 'string' && /^\d+$/.test(route.query.study)
+      ? route.query.study
+      : null,
+})
+
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   linkExactActiveClass: 'v-item-active',
@@ -65,22 +72,23 @@ const router = createRouter({
         },
         {
           path: '/DataAnalytics',
+          alias: '/data-analytics',
           name: 'DataAnalytics',
           redirect: to => ({
             name: 'StatsEngine',
-            query: { ...to.query, engine: 'charts', source: 'study' },
+            query: { ...to.query, source: 'study' },
           }),
         },
         {
           path: '/stats',
           name: 'StatsEngine',
-          props: route => ({
-            studyId:
-              typeof route.query.study === 'string' &&
-              /^\d+$/.test(route.query.study)
-                ? route.query.study
-                : null,
-          }),
+          props: workspaceProps,
+          component: () => import('../views/ResearchWorkspace.vue'),
+        },
+        {
+          path: '/specialist-analysis',
+          name: 'SpecialistAnalysis',
+          props: workspaceProps,
           component: () => import('../views/StatsEngine.vue'),
         },
         {
@@ -121,6 +129,7 @@ const publicPages = [
   'Confirmed',
   'AboutPage',
   'StatsEngine',
+  'SpecialistAnalysis',
   'DrMeowra',
 ]
 
@@ -136,9 +145,14 @@ router.beforeEach(async (to, from, next) => {
   next()
 })
 
-// Restore the sidebar on a direct visit without delaying the public Stats Engine.
+// Restore the sidebar without delaying the public research workspace.
 router.afterEach((to, from, failure) => {
-  if (!failure && to.name === 'StatsEngine' && !from.name) void pingServer()
+  if (
+    !failure &&
+    ['StatsEngine', 'SpecialistAnalysis'].includes(to.name) &&
+    !from.name
+  )
+    void pingServer()
 })
 
 export default router

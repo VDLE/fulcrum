@@ -9,33 +9,18 @@
       </router-link>
     </div>
 
-    <nav aria-label="Analysis engines" class="engine-links">
+    <nav aria-label="Research workspace" class="engine-links">
       <v-btn
         :to="{ name: 'StatsEngine', query: studyQuery }"
-        :active="activeEngine === 'stats'"
-        :aria-current="activeEngine === 'stats' ? 'page' : undefined"
-        aria-label="Stats Engine"
+        :active="$route.name === 'StatsEngine'"
+        :aria-current="$route.name === 'StatsEngine' ? 'page' : undefined"
+        aria-label="Research workspace"
         class="engine-button"
         variant="flat"
       >
-        <v-icon icon="mdi-calculator-variant-outline" size="18" />
-        <span class="engine-label">Stats Engine</span>
-        <span class="engine-label-short" aria-hidden="true">Stats</span>
-      </v-btn>
-      <v-btn
-        :to="{
-          name: 'StatsEngine',
-          query: { ...studyQuery, engine: 'charts' },
-        }"
-        :active="activeEngine === 'charts'"
-        :aria-current="activeEngine === 'charts' ? 'page' : undefined"
-        aria-label="Chart Engine"
-        class="engine-button"
-        variant="flat"
-      >
-        <v-icon icon="mdi-chart-bar" size="18" />
-        <span class="engine-label">Chart Engine</span>
-        <span class="engine-label-short" aria-hidden="true">Charts</span>
+        <v-icon icon="mdi-chart-box-outline" size="18" />
+        <span class="engine-label">Research workspace</span>
+        <span class="engine-label-short" aria-hidden="true">Research</span>
       </v-btn>
     </nav>
 
@@ -153,10 +138,6 @@ export default {
       const query = { ...this.$route.query }
       delete query.engine
       return query
-    },
-    activeEngine() {
-      if (this.$route.name !== 'StatsEngine') return null
-      return this.$route.query.engine === 'charts' ? 'charts' : 'stats'
     },
   },
   watch: {

@@ -1,13 +1,18 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
-import meowra from '@/assets/images/dr-meowra-swimsuit.png'
-import blondePlaid from '@/assets/images/catgirls/blonde-plaid.webp'
-import meowraDesk from '@/assets/images/catgirls/meowra-desk.webp'
-import meowraSkirt from '@/assets/images/catgirls/meowra-skirt.webp'
-import northstar from '@/assets/images/catgirls/northstar-swimsuit.webp'
-import nyala from '@/assets/images/catgirls/nyala-swimsuit.webp'
-import nyxPeaceSign from '@/assets/images/catgirls/nyx-peace-sign.webp'
-import nyxSwimsuit from '@/assets/images/catgirls/nyx-swimsuit.webp'
+import labPortrait from '@/assets/images/catgirls/meowra-gallery/lab-portrait.webp'
+import presenting from '@/assets/images/catgirls/meowra-gallery/presenting.webp'
+import pointing from '@/assets/images/catgirls/meowra-gallery/pointing.webp'
+import thinking from '@/assets/images/catgirls/meowra-gallery/thinking.webp'
+import writing from '@/assets/images/catgirls/meowra-gallery/writing.webp'
+import atTheDesk from '@/assets/images/catgirls/meowra-gallery/at-the-desk.webp'
+import fulcrumBook from '@/assets/images/catgirls/meowra-gallery/fulcrum-book.webp'
+import fulcrumBookPortrait from '@/assets/images/catgirls/meowra-gallery/fulcrum-book-portrait.webp'
+import lightAndDark from '@/assets/images/catgirls/meowra-gallery/light-and-dark.webp'
+import labCoatAndSkirt from '@/assets/images/catgirls/meowra-gallery/lab-coat-and-skirt.webp'
+import burgundySkirt from '@/assets/images/catgirls/meowra-gallery/burgundy-skirt.webp'
+import gothPlaid from '@/assets/images/catgirls/meowra-gallery/goth-plaid.webp'
+import seatedPlaid from '@/assets/images/catgirls/meowra-gallery/seated-plaid.webp'
 import brightNya from '@/assets/audio/catgirls/20_nyaaaa.wav'
 import softNya from '@/assets/audio/catgirls/21_nyaaaa.wav'
 import shortNya from '@/assets/audio/catgirls/22_nyaa.wav'
@@ -18,70 +23,95 @@ import nyaTakeThree from '@/assets/audio/catgirls/07_nya_extra_take_3.wav'
 
 const scenes = [
   {
-    title: 'Dr. Meowra’s day off',
-    image: meowra,
-    alt: 'Dr. Meowra relaxing on a deck by the sea',
+    title: 'Dr. Meowra in the lab',
+    image: labPortrait,
+    alt: 'Dr. Meowra holding a clipboard and a gold pen',
     voice: meow,
     line: 'Meow!',
-    quote: 'How did you get here? I’m on vacation, meow!',
   },
   {
-    title: 'Dr. Nyala at the seaside',
-    image: nyala,
-    alt: 'Dr. Nyala sitting beside a drink on a sunny deck',
-    voice: meow,
-    line: 'Meow!',
-    quote: 'Meowvelous! You found my favorite spot by the sea.',
-  },
-  {
-    title: 'Northstar’s beach reading',
-    image: northstar,
-    alt: 'Northstar reclining on a deck beside a book',
-    voice: nyaTakeOne,
-    line: 'Nya!',
-    quote:
-      'Meowtastic! How did you find me? I was just getting to the good part.',
-  },
-  {
-    title: 'Nyx by the water',
-    image: nyxSwimsuit,
-    alt: 'Nyx lounging by the water beneath palm leaves',
-    voice: softNya,
-    line: 'Nyaaaa!',
-    quote: 'Nyaaa, you found my hiding spot. Pull up a chair!',
-  },
-  {
-    title: 'A quiet afternoon',
-    image: blondePlaid,
-    alt: 'A blushing blonde catgirl in red plaid and blue shorts',
-    voice: shortNya,
-    line: 'Nyaa!',
-    quote: 'Nyaa! You caught me taking a little afternoon break.',
-  },
-  {
-    title: 'Nyx says hi',
-    image: nyxPeaceSign,
-    alt: 'Nyx flashing a peace sign while sitting on the grass',
+    title: 'Presenting',
+    image: presenting,
+    alt: 'Dr. Meowra in a presentation pose',
     voice: brightNya,
     line: 'Nyaaaa!',
-    quote: 'Nyaaa! You found me out here, too. Want to join me in the sun?',
   },
   {
-    title: 'Dr. Meowra’s last email',
-    image: meowraDesk,
-    alt: 'Dr. Meowra in her lab coat, sitting at her desk',
+    title: 'Pointing with a pen',
+    image: pointing,
+    alt: 'Dr. Meowra holding a clipboard and pointing to the left with a gold pen',
+    voice: nyaTakeOne,
+    line: 'Nya!',
+  },
+  {
+    title: 'Thinking it through',
+    image: thinking,
+    alt: 'Dr. Meowra in a thoughtful pose',
+    voice: softNya,
+    line: 'Nyaaaa!',
+  },
+  {
+    title: 'Taking notes',
+    image: writing,
+    alt: 'Dr. Meowra writing with a pen',
+    voice: shortNya,
+    line: 'Nyaa!',
+  },
+  {
+    title: 'At the desk',
+    image: atTheDesk,
+    alt: 'Dr. Meowra sitting at her desk in a lab coat',
     voice: nyaTakeTwo,
     line: 'Nya!',
-    quote:
-      'Good job finding me, meow! One last email, then I’m back on vacation.',
   },
   {
-    title: 'Dr. Meowra is off the clock',
-    image: meowraSkirt,
-    alt: 'Dr. Meowra wearing glasses and a lab coat over a dark skirt',
+    title: 'The Fulcrum book',
+    image: fulcrumBook,
+    alt: 'Dr. Meowra with the Fulcrum book',
     voice: nyaTakeThree,
     line: 'Nya!',
-    quote: 'Very nice, nya! The lab can wait. I’m headed back to the beach.',
+  },
+  {
+    title: 'Another look at the Fulcrum book',
+    image: fulcrumBookPortrait,
+    alt: 'An alternate illustration of Dr. Meowra with the Fulcrum book',
+    voice: meow,
+    line: 'Meow!',
+  },
+  {
+    title: 'Light and dark',
+    image: lightAndDark,
+    alt: 'Dr. Meowra in a light and dark theme illustration',
+    voice: softNya,
+    line: 'Nyaaaa!',
+  },
+  {
+    title: 'Lab coat and skirt',
+    image: labCoatAndSkirt,
+    alt: 'Dr. Meowra wearing glasses and a lab coat over a dark skirt',
+    voice: nyaTakeOne,
+    line: 'Nya!',
+  },
+  {
+    title: 'Burgundy and gold',
+    image: burgundySkirt,
+    alt: 'Dr. Meowra lifting her glasses in a burgundy skirt and black thigh-highs',
+    voice: brightNya,
+    line: 'Nyaaaa!',
+  },
+  {
+    title: 'Goth plaid and flannel',
+    image: gothPlaid,
+    alt: 'Dr. Meowra wearing a dark flannel, plaid skirt, and lace-up boots',
+    voice: nyaTakeTwo,
+    line: 'Nya!',
+  },
+  {
+    title: 'Crop top and plaid',
+    image: seatedPlaid,
+    alt: 'Dr. Meowra seated in a black crop top, plaid skirt, and white lab coat',
+    voice: shortNya,
+    line: 'Nyaa!',
   },
 ]
 
@@ -123,9 +153,9 @@ async function playVoice() {
       <div class="meowra-copy">
         <div aria-live="polite" aria-atomic="true">
           <h1>{{ scene.title }}</h1>
-          <p class="scene-quote">“{{ scene.quote }}”</p>
         </div>
         <audio
+          :key="index"
           ref="audio"
           :src="scene.voice"
           preload="none"
@@ -134,6 +164,7 @@ async function playVoice() {
           @ended="playing = false"
         />
         <v-btn
+          class="mt-4"
           color="primary"
           :prepend-icon="playing ? 'mdi-pause' : 'mdi-volume-high'"
           :aria-label="
@@ -172,7 +203,7 @@ async function playVoice() {
           prepend-icon="mdi-arrow-left"
           variant="outlined"
         >
-          Back to Stats Engine
+          Back to research workspace
         </v-btn>
       </div>
     </v-card>
@@ -203,9 +234,6 @@ async function playVoice() {
 h1 {
   font-size: clamp(1.65rem, 4vw, 2.75rem);
   line-height: 1.12;
-}
-.scene-quote {
-  margin-block: 1rem 1.5rem;
 }
 @media (max-width: 660px) {
   .meowra-card {

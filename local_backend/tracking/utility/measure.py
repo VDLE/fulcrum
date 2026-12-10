@@ -2,10 +2,14 @@
 
 import threading
 import os
-from pynput import keyboard, mouse
 import time
 from datetime import datetime
+from tracking.utility.capabilities import detect_platform, PLATFORM_LINUX_WAYLAND
 from tracking.utility.file_management import write_to_csv
+
+# The desktop agent can report its platform without initializing X11 input.
+if detect_platform() != PLATFORM_LINUX_WAYLAND:
+    from pynput import keyboard, mouse
 
 # Global listeners
 mouse_listener = None

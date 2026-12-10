@@ -12,6 +12,7 @@ import { mean } from 'd3'
 import { useRoute, useRouter } from 'vue-router'
 import { auth } from '@/stores/auth'
 import api from '@/axiosInstance'
+import DownloadMenu from '@/components/analytics/DownloadMenu.vue'
 import StudySelector from '@/components/analytics/StudySelector.vue'
 import StatsChartBuilder from '@/components/analytics/StatsChartBuilder.vue'
 import { numericCell } from '@/utility/statsChart'
@@ -122,6 +123,9 @@ const exportFormats = [
   ['parquet', 'Parquet'],
   ['json', 'JSON'],
 ]
+const availableExportFormats = computed(() =>
+  experimentTable.value ? exportFormats : exportFormats.slice(0, 1),
+)
 const pending = ref(false)
 const reading = ref(false)
 const formatNumber = new Intl.NumberFormat(undefined, {
@@ -189,17 +193,17 @@ const chartDataset = computed(() => {
 watch(
   () => route.query.engine,
   engine => {
-    if (route.name === 'StatsEngine')
+    if (route.name === 'SpecialistAnalysis')
       workspace.value = engine === 'charts' ? 'charts' : 'stats'
   },
 )
 
 function setWorkspace(next) {
-  if (route.name === 'StatsEngine') {
+  if (route.name === 'SpecialistAnalysis') {
     const query = { ...route.query }
     if (next === 'charts') query.engine = 'charts'
     else delete query.engine
-    return router.push({ name: 'StatsEngine', query })
+    return router.push({ name: 'SpecialistAnalysis', query })
   }
   workspace.value = next
 }
@@ -344,7 +348,7 @@ function studyPickerLocation(study) {
   delete query.dataset
   if (study) query.study = String(study)
   else delete query.study
-  return { name: 'StatsEngine', query }
+  return { name: 'SpecialistAnalysis', query }
 }
 
 function selectStudy(study) {
@@ -353,7 +357,7 @@ function selectStudy(study) {
 
 function changeStudyDataset(kind) {
   return router.replace({
-    name: 'StatsEngine',
+    name: 'SpecialistAnalysis',
     query: { ...route.query, dataset: kind },
   })
 }
@@ -368,7 +372,7 @@ function chooseSource(next) {
     delete query.source
     delete query.study
     delete query.dataset
-    return router.replace({ name: 'StatsEngine', query })
+    return router.replace({ name: 'SpecialistAnalysis', query })
   }
 }
 
@@ -645,15 +649,8 @@ async function importTable() {
   else analysisHeading.value?.focus()
 }
 
-function submitManual(event) {
-  if (/^dr\.?\s+meowra$/i.test(values.value.trim())) {
-    event.preventDefault()
-    const { href } = router.resolve({ name: 'DrMeowra' })
-    window.open(href, '_blank', 'noopener')
-    return
-  }
-
-  if (event.type === 'submit' && workspace.value === 'stats') calculate()
+function submitManual() {
+  if (workspace.value === 'stats') calculate()
 }
 
 async function calculate() {
@@ -1005,7 +1002,6 @@ function exportStats(format = 'csv') {
       <form v-if="source === 'manual'" @submit.prevent="submitManual">
         <v-textarea
           v-model="values"
-          @keydown.enter.exact="submitManual"
           label="Numbers"
           hint="Separate numbers with commas, spaces, or new lines."
           maxlength="100000"
@@ -1089,9 +1085,12 @@ function exportStats(format = 'csv') {
         </div>
         <p v-if="reading" role="status" class="mt-2">Reading file…</p>
         <div class="d-flex flex-wrap align-center ga-3 mt-4">
-          <v-btn variant="outlined" @click="downloadUeqTemplate">
-            Download UEQ CSV template
-          </v-btn>
+          <DownloadMenu
+            label="Download UEQ template"
+            :items="[
+              { title: 'UEQ template (CSV)', action: downloadUeqTemplate },
+            ]"
+          />
           <p class="text-body-2 text-medium-emphasis">
             Add one row per participant and condition. Reuse participant IDs
             across conditions for paired comparisons.
@@ -1123,26 +1122,20 @@ function exportStats(format = 'csv') {
             {{ dataset.rows.length }} rows · {{ dataset.fields.length }} columns
           </p>
         </div>
-        <v-menu v-if="experimentTable">
-          <template #activator="{ props: menuProps }">
-            <v-btn v-bind="menuProps" variant="outlined" :loading="exporting">
-              Download experiment data
-            </v-btn>
-          </template>
-          <v-list>
-            <v-list-item
-              v-for="[format, label] in exportFormats"
-              :key="format"
-              :title="label"
-              @click="exportData(dataset, format)"
-            />
-          </v-list>
-        </v-menu>
-        <v-btn v-else variant="outlined" @click="exportData()">
-          {{
-            source === 'study' ? 'Download analysis CSV' : 'Download data CSV'
-          }}
-        </v-btn>
+        <DownloadMenu
+          :label="
+            experimentTable
+              ? 'Download experiment data'
+              : 'Download analysis data'
+          "
+          :loading="exporting"
+          :items="
+            availableExportFormats.map(([format, title]) => ({
+              title,
+              action: () => exportData(dataset, format),
+            }))
+          "
+        />
         <v-btn
           v-if="experimentTable && workspace === 'charts'"
           variant="text"
@@ -1201,25 +1194,21 @@ function exportStats(format = 'csv') {
       <v-alert v-if="!canImport" type="warning" variant="tonal" class="mt-3">
         Add a column with numeric values before importing.
       </v-alert>
-      <v-btn
-        class="mt-4"
-        color="primary"
-        :disabled="reading || !canImport"
-        @click="importTable"
-      >
-        Import dataset
-      </v-btn>
-      <v-btn
-        v-if="source === 'study'"
-        class="mt-4 ml-2"
-        variant="outlined"
-        @click="exportData(draft)"
-      >
-        Download analysis CSV
-      </v-btn>
-      <v-btn class="mt-4 ml-2" variant="text" @click="draft = null"
-        >Cancel preview</v-btn
-      >
+      <div class="d-flex flex-wrap align-center ga-2 mt-4">
+        <v-btn
+          color="primary"
+          :disabled="reading || !canImport"
+          @click="importTable"
+        >
+          Import dataset
+        </v-btn>
+        <DownloadMenu
+          v-if="source === 'study'"
+          label="Download analysis data"
+          :items="[{ title: 'CSV', action: () => exportData(draft) }]"
+        />
+        <v-btn variant="text" @click="draft = null">Cancel preview</v-btn>
+      </div>
     </v-card>
 
     <StatsChartBuilder
@@ -1448,31 +1437,17 @@ function exportStats(format = 'csv') {
         <v-btn v-if="chartDataset" variant="outlined" @click="showChart"
           >Visualize selection</v-btn
         >
-        <v-menu v-if="experimentTable">
-          <template #activator="{ props: menuProps }">
-            <v-btn v-bind="menuProps" variant="outlined" :loading="exporting">
-              Download statistics
-            </v-btn>
-          </template>
-          <v-list>
-            <v-list-item
-              v-for="[format, label] in exportFormats"
-              :key="format"
-              :title="label"
-              @click="exportStats(format)"
-            />
-          </v-list>
-        </v-menu>
-        <v-btn v-else variant="outlined" @click="exportStats()"
-          >Download statistics CSV</v-btn
-        >
-        <v-btn
-          variant="outlined"
-          :loading="exportingStatistics"
-          @click="exportStatisticsPython"
-        >
-          Download statistics Python script
-        </v-btn>
+        <DownloadMenu
+          label="Download statistics"
+          :loading="exporting || exportingStatistics"
+          :items="[
+            ...availableExportFormats.map(([format, title]) => ({
+              title,
+              action: () => exportStats(format),
+            })),
+            { title: 'Python script (.py)', action: exportStatisticsPython },
+          ]"
+        />
       </div>
       <v-table>
         <thead v-if="result.grouping">

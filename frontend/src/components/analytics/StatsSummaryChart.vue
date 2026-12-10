@@ -1,4 +1,5 @@
 <script setup>
+import DownloadMenu from './DownloadMenu.vue'
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useTheme } from 'vuetify'
 import ChartMarkColorEditor from './ChartMarkColorEditor.vue'
@@ -115,7 +116,10 @@ function download() {
   <v-card variant="outlined" class="pa-5 mt-5">
     <div class="d-flex flex-wrap align-center ga-3 mb-3">
       <h3 class="text-h6 mr-auto">Group means</h3>
-      <v-btn variant="outlined" @click="download">Download chart PNG</v-btn>
+      <DownloadMenu
+        label="Download chart"
+        :items="[{ title: 'Chart image (PNG)', action: download }]"
+      />
     </div>
     <p class="text-body-2 mb-2">Click a bar to edit its color.</p>
     <div class="chart-frame">

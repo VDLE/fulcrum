@@ -1,11 +1,11 @@
-describe('Stats Engine', () => {
+describe('Research workspace and specialist analysis', () => {
   it('opens from the sign-in page and supports direct reloads', () => {
     cy.visit('/UserLogin')
-    cy.contains('a', 'Stats Engine').click()
+    cy.contains('a', 'Research workspace').click()
     cy.location('pathname').should('eq', '/stats')
-    cy.contains('h1', 'Stats Engine').should('be.visible')
+    cy.contains('h1', 'Research workspace').should('be.visible')
     cy.reload()
-    cy.contains('h1', 'Stats Engine').should('be.visible')
+    cy.contains('h1', 'Research workspace').should('be.visible')
     cy.go('back')
     cy.location('pathname').should('eq', '/UserLogin')
   })
@@ -13,7 +13,7 @@ describe('Stats Engine', () => {
   it('calculates descriptive statistics using the live Fulcrum API', () => {
     // Observe the real request without replacing the backend response.
     cy.intercept('POST', '/api/stats/describe').as('describeSample')
-    cy.visit('/stats')
+    cy.visit('/specialist-analysis')
     cy.get('textarea').type('2, 4, 4, 4{enter}5 5 7 9')
     cy.contains('button', 'Calculate').click()
     cy.wait('@describeSample').its('response.statusCode').should('eq', 200)
@@ -31,7 +31,7 @@ describe('Stats Engine', () => {
 
   it('previews a CSV and calculates grouped summaries after import', () => {
     cy.intercept('POST', '/api/stats/describe').as('describeGroups')
-    cy.visit('/stats')
+    cy.visit('/specialist-analysis')
     cy.contains('button', 'Upload CSV').click()
     cy.get('#stats-file').selectFile({
       contents: Cypress.Buffer.from('condition,score\nA,2\nA,4\nB,6\nB,8\nB,'),
@@ -57,7 +57,7 @@ describe('Stats Engine', () => {
   })
 
   it('uses the imported dataset in both engines and preserves it when switching', () => {
-    cy.visit('/stats')
+    cy.visit('/specialist-analysis')
     cy.contains('button', 'Paste a table').click()
     cy.get('textarea').type(
       'condition,score{enter}A,2{enter}A,4{enter}B,6{enter}B,8',
@@ -67,9 +67,16 @@ describe('Stats Engine', () => {
     cy.get('#stats-group').select('condition')
     cy.contains('button', 'Calculate').click()
     cy.contains('button', 'Visualize selection').click()
+    cy.location('pathname').should('eq', '/specialist-analysis')
     cy.location('search').should('eq', '?engine=charts')
     cy.get('canvas[role="img"]').should('be.visible')
     cy.contains('tr', /A\s*3\s*2/).should('be.visible')
+
+    cy.get('button[aria-label="Download chart"]').click()
+    cy.contains('Chart image (PNG)').should('be.visible')
+    cy.contains('Python script (.py)').should('be.visible')
+    cy.contains('Chart data (CSV)').should('be.visible')
+    cy.get('button[aria-label="Download chart"]').click()
 
     cy.contains('label', 'Chart type').find('select').select('Box plot')
     cy.contains('button', 'Generate chart').click()

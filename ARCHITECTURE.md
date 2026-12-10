@@ -249,6 +249,118 @@ All configuration is supplied via env vars; defaults are documented in
 
 ---
 
+### Research workspace
+
+#### Audit and refactoring decisions
+
+The former `/stats` view presented a calculator, a table importer, a chart
+builder, questionnaire scoring, and study reports. The two modes shared an
+import, but the chart had separate variables and settings. Its results,
+regression, and bespoke view controls competed with basic plotting. Statistics
+and charts also had different export formats and entry points.
+
+The refactor uses one dataset and one set of shared variables, with analysis
+and chart settings beside each other. The chart suggestion is an explicit
+action and a preview requires a separate Generate chart action. The primary
+interface omits regression, formulas, specialist instrument scoring, bespoke
+study visualizations, auxiliary statistical measures, per-mark styling,
+chart aggregation menus, and Parquet. The previous specialist tools
+are available at `/specialist-analysis` for survey scoring and study reports.
+Existing `/stats` and `/DataAnalytics` links open the unified workspace. The
+session details link in User Studies still opens the specialist reports.
+
+#### Responsibilities
+
+| Area | Implementation |
+|---|---|
+| Collect | Existing study, session, tracking, and survey routes and storage |
+| Dataset management | `utility/research/dataset.js` validates datasets and preserves original cell strings, with derived field types |
+| Analysis selection | `utility/research/analysis.js` prepares samples, validates pairings, and counts omissions |
+| Statistical computation | `/api/stats/describe` calls the existing Python statistics and SciPy implementations |
+| Visualization | `utility/research/chart.js` uses the existing `statsChart.js` chart calculations. `ResearchPlot.vue` renders their SVG. PNG rasterizes the same image. |
+| Persistence | `utility/research/project.js` validates versioned JSON and restores a chart from its saved configuration |
+| Exports | `utility/research/export.js` writes CSV, JSON, images, and standalone Python with its input data |
+| Presentation | `ResearchWorkspace.vue` coordinates these modules and displays the active dataset, variables, and results |
+
+Selecting a new dataset or changing analysis inputs invalidates the
+corresponding output and cancels any in-flight computation. The application
+holds the working dataset in browser memory. Running an analysis sends the
+selected numeric samples to the Fulcrum statistics endpoint. That endpoint
+computes the response without saving the samples.
+
+#### Data and downloads
+
+Use UTF-8 CSV with one observation per row, unique column names in the first
+row, comma separators, and decimal points. Double-quote cells containing
+commas, quotes, or newlines and double any quotes inside a quoted field.
+An empty cell represents missing data. Labels such as `NA` are retained as
+text. Fulcrum preserves identifiers and other cells as read. When opening CSV
+in spreadsheet or statistical software, set identifier columns to text to
+keep leading zeros. Numeric measurement columns require every nonblank cell
+to contain a finite decimal value. Correct invalid values in a copy of the
+original file and import the copy.
+
+For a long-format paired test, choose a numeric measurement, condition
+column, participant ID column, and the two conditions. Each participant may
+have at most one row per selected condition. The preview reports incomplete
+pairs and rows outside the selected conditions before the test runs. The
+**Paired dataset CSV** export pivots the selected measurement and conditions
+into one row per participant, leaving unmatched cells blank. Wide-format
+paired tests use two measurements from the same row. Enable the participant
+ID check when an identifier is available. Independent tests check for
+repeated IDs when an ID column is selected.
+
+- **Dataset CSV** preserves the full imported table for JASP, R, Pandas, or Excel.
+- **Results CSV or JSON** includes the test settings, sample sizes, group
+  summaries, omissions, and the test statistic and p-value when applicable.
+- **Chart PNG or SVG** exports the current preview.
+- **Python package** contains `plot.py` and `chart-data.csv`. A comparison
+  box plot also includes the full `dataset.csv` and uses matching samples
+  in its chart input. Install dependencies with
+  `python -m pip install pandas matplotlib` and run `python plot.py` to
+  generate `fulcrum-chart.png`. The standalone `.py` and chart CSV can
+  also be downloaded separately. Python reproduces plotted values, labels,
+  series colors, and legend settings. Matplotlib handles rendering.
+- **Project JSON** contains the dataset, inferred variable definitions,
+  selected analysis and chart settings, and any current results. The schema
+  identifier is `fulcrum-research-project` with version `1`. Open it through
+  the same file input as CSV. Saved results are labeled as imported until
+  rerun. Older Fulcrum dataset-only JSON exports open as datasets. Existing
+  study setup and survey JSON files continue to open in their own workflows.
+
+CSV imports support up to 5 MB and 50,000 observations. Projects support up
+to 16 MB. An analysis accepts up to 50,000 numeric values across its samples.
+The workspace runs two-sided t-tests. One-way ANOVA uses every
+group in the selected column. Grouped histograms, scatter plots, and line
+charts support up to eight series. Bar charts and box plots support up to 30
+categories. Bar charts show means, lines connect means at ordered horizontal
+values, and box plot whiskers show the minimum and maximum.
+
+#### Interface walkthrough
+
+| Golden Rule | What to check |
+|---|---|
+| Consistency | Use the same dataset, control styling, and format picker from import through download. |
+| Universal usability | Tab through the labeled controls. Inspect chart values in the table. Review the layout on a narrow viewport. |
+| Informative feedback | Import valid and malformed files. Listen for status announcements and check errors and omission counts. |
+| Closure | Complete Dataset → Variables → Analyze → Visualize → Export. Look for the result, chart preview, and download confirmation. |
+| Error prevention | Try a mixed measurement column, insufficient group sizes, duplicate participant-condition rows, and malformed CSV. |
+| Reversal | Cancel an import or analysis, restore the previous dataset, reset settings, or remove and restore a chart. |
+| User control | Select a test and its groups deliberately. Review omissions and accept a chart suggestion before generating it. |
+| Memory load | Compare results and chart settings on the same page and follow the section links without reselecting variables. |
+
+The walkthrough follows [Shneiderman’s Eight Golden Rules](https://www.cs.umd.edu/users/ben/goldenrules.html).
+The statistics API uses [SciPy’s statistical functions](https://docs.scipy.org/doc/scipy-1.14.0/reference/stats.html).
+
+#### Verification
+
+Run `npm run test:unit -- --run` from `frontend/` for import, pairing, chart
+calculation, and project round-trip coverage. The Cypress specs for the
+research workspace, study analysis, and specialist reports exercise the
+browser paths. Run `pytest tests/test_research_workspace.py
+tests/test_stats_engine.py tests/test_data_loader.py` from `server_backend/`
+for API comparisons against SciPy, known statistics, and dataset loading.
+
 ## 6. Local tracking agent
 
 ### 6.1 Process model

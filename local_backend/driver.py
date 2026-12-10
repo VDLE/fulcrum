@@ -1017,7 +1017,10 @@ class FlaskWrapper:
         # Reports status to website so it knows if there is a disconnect
         @self.app.route("/check_local_tracking_running", methods=["GET"])
         def check_local_tracking_running():
-            return jsonify({"message": "Local tracking is running"}), 200
+            return jsonify({
+                "message": "Local tracking is running",
+                "platform": capabilities.detect_platform(),
+            }), 200
 
         # Initiates shutting down .exe upon receiving a signal from the website
         @self.app.route("/shutdown_local_tracking", methods=["POST"])
@@ -1104,37 +1107,14 @@ _MACOS_PERMISSION_HELP = """
 After granting, restart this tracker.
 """
 
-_WAYLAND_NOT_SUPPORTED_BANNER = """
-============================================================
-[Fulcrum] WARNING: This tracker does not support Wayland.
-============================================================
-Detected XDG_SESSION_TYPE=wayland (or WAYLAND_DISPLAY is set).
-
-Why this matters: pynput on Linux uses the X11 protocol via Xwayland to
-capture mouse and keyboard events. Native Wayland clients (Firefox/Chromium
-under Wayland, GNOME apps, KDE Wayland apps, etc.) do NOT forward their
-input events to Xwayland, so the trial would record empty CSVs.
-
-The agent will continue to run for diagnostic purposes, but every session
-that the website tries to start here will be rejected with this error
-message. To use the tracker:
-
-  1. Log out of your current Wayland session.
-  2. At the login screen, pick an "X11" / "on Xorg" variant of your
-     desktop environment (Ubuntu on Xorg, Fedora Xorg, etc.).
-  3. Log back in and re-launch this tracker.
-
-============================================================
-"""
-
-
 def _print_platform_setup_help():
     platform = capabilities.detect_platform()
     if platform == capabilities.PLATFORM_MACOS:
         sys.stderr.write(_MACOS_PERMISSION_HELP)
         sys.stderr.flush()
     elif platform == capabilities.PLATFORM_LINUX_WAYLAND:
-        sys.stderr.write(_WAYLAND_NOT_SUPPORTED_BANNER)
+        _, errors = capabilities.validate_measurements([])
+        sys.stderr.write(f"[Fulcrum] {errors[0]}\n")
         sys.stderr.flush()
 
 
@@ -1185,18 +1165,10 @@ if __name__ == "__main__":
     # still sees a tracker (which will reject every session start), but the
     # human in front of the laptop gets a clear message.
     if capabilities.detect_platform() == capabilities.PLATFORM_LINUX_WAYLAND:
-        QMessageBox.critical(
-            None,
-            "Fulcrum tracker: Wayland is not supported",
-            "This tracker does not support Linux Wayland sessions.\n\n"
-            "Native Wayland windows do not forward input events to the agent, "
-            "so trials would record empty data.\n\n"
-            "Please log out and pick an X11/Xorg session at the login screen, "
-            "then re-launch this tracker.",
-        )
-
-    # Run the modal "Select Folder" welcome flow now that Flask is up so the
-    # website's polling sees the tracker as alive immediately.
-    toolbar.initial_setup()
+        _, errors = capabilities.validate_measurements([])
+        QMessageBox.information(None, "Fulcrum tracking on Wayland", errors[0])
+    else:
+        # The desktop tracker needs a local destination for its recordings.
+        toolbar.initial_setup()
 
     sys.exit(qt_app.exec())

@@ -28,6 +28,7 @@ api.interceptors.response.use(
       'Confirmed',
       'AboutPage',
       'StatsEngine',
+      'SpecialistAnalysis',
       'DrMeowra',
     ]
     const currentRoute = router.currentRoute.value?.name

@@ -37,7 +37,7 @@ function buildHistogram(dataset, settings) {
     .filter(value => value !== null)
   if (!values.length)
     throw new Error('No rows have usable values for the selected field.')
-  const [min, max] = extent(values)
+  const [min, max] = settings.domain ?? extent(values)
   const binCount = max === min ? 1 : settings.bins
   if (!Number.isInteger(binCount) || binCount < 1 || binCount > 50)
     throw new Error('Choose between 1 and 50 bins.')

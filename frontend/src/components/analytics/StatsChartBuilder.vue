@@ -1,4 +1,5 @@
 <script setup>
+import DownloadMenu from './DownloadMenu.vue'
 import {
   computed,
   nextTick,
@@ -463,12 +464,14 @@ defineExpose({ useSelection, focusConfiguration })
         <v-btn variant="text" :disabled="fitting || !previous" @click="undo"
           >Undo last chart change</v-btn
         >
-        <v-btn variant="outlined" @click="plot.download()"
-          >Download chart PNG</v-btn
-        >
-        <v-btn variant="outlined" @click="exportPython">
-          Download chart Python script
-        </v-btn>
+        <DownloadMenu
+          label="Download chart"
+          :items="[
+            { title: 'Chart image (PNG)', action: () => plot.download() },
+            { title: 'Python script (.py)', action: exportPython },
+            { title: 'Chart data (CSV)', action: exportPoints },
+          ]"
+        />
       </div>
       <p class="text-body-2 text-medium-emphasis">
         {{ chart.excluded }} of {{ dataset.rows.length }} rows excluded
@@ -540,9 +543,6 @@ defineExpose({ useSelection, focusConfiguration })
         >
           Reset colors
         </v-btn>
-        <v-btn variant="outlined" @click="exportPoints"
-          >Download chart data CSV</v-btn
-        >
       </div>
       <v-data-table
         :headers="tableColumns"

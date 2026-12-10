@@ -18,16 +18,8 @@
 
       <v-list-item
         :to="{ name: 'StatsEngine', query: studyQuery }"
-        prepend-icon="mdi-calculator"
-        title="Stats Engine"
-      ></v-list-item>
-      <v-list-item
-        :to="{
-          name: 'StatsEngine',
-          query: { ...studyQuery, engine: 'charts' },
-        }"
-        prepend-icon="mdi-chart-bar"
-        title="Chart Display Engine"
+        prepend-icon="mdi-chart-box-outline"
+        title="Research workspace"
       ></v-list-item>
     </v-list>
   </v-navigation-drawer>

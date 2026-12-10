@@ -79,20 +79,16 @@ qt.qpa.plugin: From 6.5.0, xcb-cursor0 or libxcb-cursor0 is needed to
 load the Qt xcb platform plugin.
 ```
 
-### Linux + Wayland (NOT SUPPORTED)
-The agent refuses to start any session on a Wayland host. Reasons:
+### Linux + Wayland
 
-- pynput's Linux backend uses python-xlib and only sees events that reach
-  Xwayland's X server. Native Wayland apps (Firefox under Wayland, GNOME
-  apps, KDE Wayland apps, etc.) bypass Xwayland, so input listeners record
-  empty CSVs.
-- Screen capture has the same problem. mss and PIL.ImageGrab both use X11
-  capture APIs that cannot see native Wayland surfaces.
+For tasks performed in Fulcrum, choose **Use in-browser tracking** in session
+setup. This records enabled mouse movement, mouse clicks, mouse scrolls, and
+keyboard input inside the Fulcrum task area. Results are saved to the study
+through the usual tracking upload. In-browser tracking needs no desktop agent.
 
-Fix: log out of the Wayland session and choose an X11/Xorg variant at the
-login screen (e.g., "Ubuntu on Xorg") before launching the tracker. The agent
-prints a banner and shows a Qt error dialog when it starts under Wayland; the
-website will also refuse to start any session with a matching banner.
+The desktop agent requires X11/Xorg on Linux. If the agent detects Wayland,
+it directs the facilitator to in-browser tracking. Heat maps and screen
+recording require a supported desktop tracking session.
 
 ## Troubleshooting
 

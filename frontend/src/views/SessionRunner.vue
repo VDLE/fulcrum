@@ -26,7 +26,7 @@
         </p>
         <p v-else-if="!trackingRequired" class="mb-5">
           This session saved participant information and notes. To collect
-          trials for Stats Engine, select a measurement on the task and run a
+          trials for the research workspace, select a measurement on the task and run a
           new session with the tracking tool.
         </p>
         <p v-else class="mb-5">
@@ -37,7 +37,10 @@
           <v-btn
             :to="{
               name: 'StatsEngine',
-              query: { study: sessionJson.study_id },
+              query: {
+                study: sessionJson.study_id,
+                dataset: !trackingRequired ? sessionJson.studyFlow?.find(block => block.kind === 'survey')?.format : undefined,
+              },
             }"
             prepend-icon="mdi-chart-box-outline"
             color="primary"
@@ -59,9 +62,11 @@
             v-if="
               currentStep?.kind === 'tracking' &&
               trackingRequired &&
-              !trackingToolConnected
+              !trackingToolConnected &&
+              !browserTracking
             "
             @submit="handleTrackingReady"
+            @browser="browserTracking = true"
             @quit="exitSession"
           />
           <ConsentAckScreen
@@ -86,6 +91,17 @@
             :survey_type="currentStep.id || currentStep.format"
             :block-id="currentStep.id"
             @submit="advanceNextStep"
+          />
+          <BrowserTrackingPhase
+            v-else-if="
+              currentStep?.kind === 'tracking' &&
+              trackingRequired &&
+              browserTracking
+            "
+            :key="currStepIndex"
+            :session-parameters="trackingParameters"
+            @back="browserTracking = false"
+            @submit="finishTrackingStep"
           />
           <TrackingPhase
             v-else-if="currentStep?.kind === 'tracking' && trackingRequired"
@@ -148,8 +164,10 @@ import ConsentAckScreen from '@/components/ConsentAckScreen.vue'
 import DemographicForm from '@/components/DemographicForm.vue'
 import SessionSurvey from '@/components/SessionSurvey.vue'
 import TrackingPhase from '@/components/TrackingPhase.vue'
+import BrowserTrackingPhase from '@/components/BrowserTrackingPhase.vue'
 import { sessionSteps } from '@/utility/studyFlow'
 import { questionnaireForm } from '@/utility/ueq'
+import { ratingForm } from '@/utility/ratingQuestionnaires'
 import ResearcherNotes from '@/components/ResearcherNotes.vue'
 
 export default {
@@ -159,12 +177,12 @@ export default {
     DemographicForm,
     SessionSurvey,
     TrackingPhase,
+    BrowserTrackingPhase,
     ResearcherNotes,
   },
 
   setup() {
     const router = useRouter()
-import { ratingForm } from '@/utility/ratingQuestionnaires'
     const exit = () => {
       router.push({ name: 'UserStudies' })
     }
@@ -181,6 +199,7 @@ import { ratingForm } from '@/utility/ratingQuestionnaires'
       sessionJson: null,
       trackingRequired: true, // Not true if they selected no measurement options for any of their tasks
       trackingToolConnected: false,
+      browserTracking: false,
       exitDialogVisible: false,
       // Consent vars
       consentForm: null,
@@ -235,6 +254,7 @@ import { ratingForm } from '@/utility/ratingQuestionnaires'
       if (block.format === 'post') return this.postSurveyForm
       if (block.format === 'custom')
         return { ...block.definition, title: block.title }
+      if (['sus', 'likert'].includes(block.format)) return ratingForm(block)
       return questionnaireForm(block.format, block.title)
     },
     progressTracker() {
@@ -251,7 +271,6 @@ import { ratingForm } from '@/utility/ratingQuestionnaires'
       studyStore.setDrawerStudyID(this.sessionJson.study_id)
       studyStore.clearSessionID()
       await this.$nextTick()
-      if (['sus', 'likert'].includes(block.format)) return ratingForm(block)
       this.$refs.completionHeading?.focus()
     },
 
@@ -416,7 +435,7 @@ import { ratingForm } from '@/utility/ratingQuestionnaires'
 
     // Route back to User Studies Workspace & set the session ID so the Study Panel seeds open automatically
     async exitSession() {
-      await this.shutdownTrackingTool()
+      if (!this.browserTracking) await this.shutdownTrackingTool()
       const studyStore = useStudyStore()
       studyStore.setDrawerStudyID(this.sessionJson?.study_id)
       studyStore.clearSessionID()

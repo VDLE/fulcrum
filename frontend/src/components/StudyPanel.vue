@@ -260,7 +260,7 @@
               name: 'StatsEngine',
               query: {
                 study: studyID,
-                dataset: surveyExports.find(format => format !== 'custom'),
+                dataset: surveyExports[0],
               },
             }"
             prepend-icon="mdi-chart-box-outline"
@@ -520,7 +520,7 @@ export default {
       studyStore.setSessionID(item.sessionID)
       studyStore.setDrawerStudyID(this.studyID)
       this.$router.push({
-        name: 'StatsEngine',
+        name: 'SpecialistAnalysis',
         query: { study: this.studyID, engine: 'charts', source: 'study' },
       })
     },

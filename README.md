@@ -37,18 +37,13 @@ docker compose up --build
 When the stack is healthy:
 
 - Frontend: <http://localhost/>
-- Stats Engine: <http://localhost/stats>. Open it from the sign-in page header
-  or the sidebar after signing in. In Data Analytics, select a study and choose
-  **Analyze study data** to preview trials from completed, valid sessions.
-  The same button is available after **Save and finish session** and in the
-  study panel. Import the preview into either engine or choose **Download
-  analysis CSV**.
-- Chart Display Engine: <http://localhost/stats?engine=charts>. Switch between
-  engines to keep working with the same dataset. Use **Visualize selection** on
-  a statistics result to generate a bar chart for that outcome and grouping.
-  The chart picker also includes histograms and scatter plots with optional
-  linear regression. For a paired two-sided t-test, provide a `Participant code`
-  or `Participant ID` column and choose the two conditions to compare.
+- Research workspace: <http://localhost/stats>. Open a CSV or Fulcrum project,
+  paste a table, or select a study. Choose your measurement and grouping once,
+  then run an analysis and generate a chart. **Analyze study data** also opens
+  the workspace from the study panel and the session completion screen.
+- [Research workspace guide](ARCHITECTURE.md#research-workspace) covers CSV
+  layout, paired data, downloads, and project files. Survey scoring and
+  specialist study reports are available at <http://localhost/specialist-analysis>.
 - Backend health check: <http://localhost/api/ping>
 
 To wipe the database and reseed from scratch:
@@ -93,7 +88,11 @@ docker compose up --build
 | Windows 10 / 11 | yes | yes | yes |
 | macOS 12+ | yes (untested) | yes (untested) | yes (untested) |
 | Linux + X11 / Xorg | yes | yes | yes |
-| Linux + Wayland | **not supported** | **not supported** | **not supported** |
+| Linux + Wayland | In-browser tracking for Fulcrum tasks | **not supported** | **not supported** |
+
+On Wayland, select **Use in-browser tracking** in the session setup. Fulcrum
+saves enabled input measurements from its task area using the study's normal
+results format. This mode runs entirely in the browser.
 
 ### Distribution model for the agent
 

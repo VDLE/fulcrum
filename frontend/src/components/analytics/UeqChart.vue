@@ -1,4 +1,5 @@
 <script setup>
+import DownloadMenu from './DownloadMenu.vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useTheme } from 'vuetify'
 import {
@@ -298,7 +299,10 @@ function download() {
   <div class="mt-5">
     <div class="d-flex flex-wrap align-center ga-3 mb-2">
       <h4 class="text-subtitle-1 font-weight-medium mr-auto">{{ title }}</h4>
-      <v-btn variant="outlined" @click="download">Download chart PNG</v-btn>
+      <DownloadMenu
+        label="Download chart"
+        :items="[{ title: 'Chart image (PNG)', action: download }]"
+      />
     </div>
     <p class="text-body-2 mb-2">
       {{ description }} Click a plotted bar, point, or line to edit its color.

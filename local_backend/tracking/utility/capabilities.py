@@ -59,8 +59,8 @@ def supported_measurements():
 _WAYLAND_NOT_SUPPORTED_MESSAGE = (
     "This tracker does not support Linux Wayland sessions: input events from "
     "native Wayland windows are not visible to the agent, so trials would "
-    "record empty data. Please log out and pick an X11/Xorg session at the "
-    "login screen, then re-launch the tracker."
+    "record empty data. For tasks performed in Fulcrum, choose in-browser "
+    "tracking in the session setup. Desktop tracking requires X11/Xorg."
 )
 
 

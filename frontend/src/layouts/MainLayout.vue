@@ -4,7 +4,11 @@
     <GlobalNavBar v-if="showNavBar" />
     <v-main>
       <router-view
-        :key="$route.name === 'StatsEngine' ? 'StatsEngine' : $route.fullPath"
+        :key="
+          ['StatsEngine', 'SpecialistAnalysis'].includes($route.name)
+            ? $route.name
+            : $route.fullPath
+        "
       />
     </v-main>
   </v-app>

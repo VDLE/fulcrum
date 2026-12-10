@@ -29,6 +29,7 @@ describe('Study analysis', () => {
           iqr: 1,
         },
       ],
+      comparison: null,
     }).as('stats')
     cy.intercept('POST', '/api/load_study', { studyFlow: [] })
     cy.intercept('GET', '/api/analytics/42/learning-curve', { body: [] })
@@ -53,56 +54,44 @@ describe('Study analysis', () => {
     }).as('emptyDataset')
   })
 
-  it('loads a study from the engine and keeps it when switching workspaces', () => {
+  it('uses the study dataset for analysis and charts and keeps it if another load fails', () => {
     cy.visit('/stats')
     cy.contains('button', 'Use study data').click()
     cy.wait('@studies')
     selectExperiment('Keyboard experiment')
     cy.wait('@dataset')
-    cy.contains('h2', 'Preview Keyboard experiment').should('be.visible')
-    cy.contains('button', 'Download analysis CSV').should('be.visible')
-    cy.contains('button', 'Import dataset').click()
-    cy.contains('h2', 'Keyboard experiment').should('be.visible')
-    cy.contains('button', 'Download analysis CSV').should('be.visible')
-    cy.contains('button', 'Calculate').click()
+    cy.contains('strong', 'Keyboard experiment').should('be.visible')
+    cy.contains('label', 'Numeric measurement')
+      .find('select')
+      .select('Duration (s)')
+    cy.contains('label', /^Analysis/)
+      .find('select')
+      .select('Descriptive statistics')
+    cy.contains('button', 'Run analysis').click()
     cy.wait('@stats')
-    cy.contains('h2', 'Descriptive statistics').should('be.visible')
-
-    cy.get('a[aria-label="Chart Engine"]').click()
-    cy.contains('h1', 'Chart Display Engine').should('be.visible')
-    cy.get('section[aria-labelledby="study-overview"]').within(() => {
-      cy.contains('h2', 'Experiment overview').should('be.visible')
-      cy.contains('Custom Formula').should('be.visible')
-      cy.contains('Learning Curve').should('be.visible')
-      cy.contains('Task Performance').should('be.visible')
-    })
-    cy.contains('h2', 'Keyboard experiment').should('be.visible')
+    cy.contains('h3', 'Descriptive statistics results').should('be.visible')
+    cy.contains('button', 'Use suggested histogram').click()
     cy.contains('button', 'Generate chart').click()
-    cy.get('canvas[role="img"]').should('be.visible')
-
-    cy.get('a[aria-label="Stats Engine"]').click()
-    cy.contains('button', 'Calculate').should('be.visible')
+    cy.get('svg[role="img"]').should('be.visible')
+    cy.contains('h3', 'Descriptive statistics results').should('exist')
     cy.get('@dataset.all').should('have.length', 1)
 
     selectExperiment('Mouse experiment')
     cy.wait('@emptyDataset')
     cy.contains('This study has no trials').should('be.visible')
-    cy.contains('button', 'Calculate').should('not.exist')
+    cy.contains('strong', 'Keyboard experiment').should('be.visible')
   })
 
-  it('redirects the legacy page to the inline picker without horizontal overflow', () => {
+  it('redirects the legacy page to the study picker without horizontal overflow', () => {
     cy.viewport(360, 800)
     cy.visit('/DataAnalytics')
     cy.wait('@studies')
     cy.location('pathname').should('eq', '/stats')
-    cy.contains('h1', 'Chart Display Engine').should('be.visible')
+    cy.contains('h1', 'Research workspace').should('be.visible')
     selectExperiment('Keyboard experiment')
     cy.wait('@dataset')
-    cy.contains('h2', 'Preview Keyboard experiment').should('be.visible')
-    cy.contains('button', 'Download analysis CSV').should('be.visible')
-    cy.contains('button', 'Import dataset').click()
-    cy.contains('h2', 'Keyboard experiment').should('be.visible')
-    cy.contains('button', 'Generate chart').should('be.visible')
+    cy.contains('strong', 'Keyboard experiment').should('be.visible')
+    cy.contains('button', 'Generate chart').should('be.disabled')
     cy.document().its('documentElement.scrollWidth').should('be.lte', 360)
   })
 })

@@ -116,10 +116,10 @@ def describe_groups(payload):
         return jsonify(error="Every sample must contain numeric values."), 400
     if sum(map(len, samples)) > 50_000:
         return jsonify(error="Provide at most 50,000 values."), 400
-    if test not in (None, "welch", "anova", "paired"):
+    if test not in (None, "independent", "welch", "anova", "paired"):
         return jsonify(error="Choose a supported comparison test."), 400
-    if test == "welch" and len(samples) != 2:
-        return jsonify(error="Welch’s t-test requires two groups."), 400
+    if test in ("independent", "welch") and len(samples) != 2:
+        return jsonify(error="An independent-samples t-test requires two groups."), 400
     if test == "anova" and len(samples) < 2:
         return jsonify(error="One-way ANOVA requires at least two groups."), 400
     try:
@@ -130,8 +130,8 @@ def describe_groups(payload):
                for summary in summaries for value in summary.values()):
             raise OverflowError
         comparison = None
-        if test == "welch":
-            comparison = independent_ttest(*samples)
+        if test in ("independent", "welch"):
+            comparison = independent_ttest(*samples, equal_var=test == "independent")
         if test == "paired":
             comparison = paired_ttest(*_paired_columns(payload.get("pairs"), minimum=2))
         if test == "anova":
